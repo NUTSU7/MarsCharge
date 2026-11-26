@@ -16,6 +16,12 @@ MARS_RADIUS_KM = 3389.5
 MAX_PLAYERS = 5
 PLAYER_COLORS = ["#4fc3f7", "#81c784", "#ffd54f", "#ba68c8", "#ff8a65"]
 START_CREDITS = 500.0
+PLAYER_NAME_MAX_LENGTH = 24
+MIN_LANDING_SPACING_KM = 650.0
+CONQUEST_MIN_PLAYERS = 2
+CONQUEST_SETTLEMENT_OWNERS = 1
+VICTORY_LIFETIME_CREDITS = 25_000.0
+FOG_CELL_DEGREES = 2
 
 # --- Starter settlement -------------------------------------------------
 START_PANELS = 4
@@ -32,9 +38,13 @@ FUEL_COST_PER_KWH = 1.0
 BASE_LOAD_KW = 5.0
 START_SATELLITES = 1
 SAT_LOAD_KW = 10.0
-SAT_INCOME_PER_HOUR = 9.0          # 0.9 credits/kWh: below fuel cost, so generator-powered satellites lose money
+SAT_INCOME_PER_HOUR = 27.0         # tripled satellite income
 START_CHARGER_KW = 25.0
 MIN_SETTLEMENT_SPACING_KM = 150.0
+SETTLEMENT_HP = 300
+SETTLEMENT_VISION_KM = 500.0
+COLONY_PANELS = 1
+COLONY_BATTERY_KWH = 50.0
 
 # --- Build costs --------------------------------------------------------
 SAT_LAUNCH_ENERGY_KWH = 150.0      # first launch; each satellite you own adds the step below
@@ -48,20 +58,30 @@ CHARGER_UPGRADE_KW = 25.0
 CHARGER_UPGRADE_COST = 150.0
 MAX_CHARGER_UPGRADES = 6
 MAX_SATELLITES = 10
-TURRET_COST = 250.0                # Part 2
+TURRET_COST = 250.0
+MAX_TURRETS = 3
+TURRET_DAMAGE = 22
+TURRET_RANGE_KM = 460.0
+TURRET_FIRE_RATE = 6.0            # shots per game-hour
 
 # --- Units --------------------------------------------------------------
-# speed in km per game-hour. Combat stats are filled in by Part 2.
+# Speed in km per game-hour, fire rate in shots per game-hour.
 UNIT_TYPES = {
-    "infantry": {"cost": 50.0, "hp": 60, "speed": 150.0, "battery": 10.0, "range_km_full": 2000.0,
-                 "charge_kw": 5.0, "vision_km": 300.0},
-    "drone": {"cost": 90.0, "hp": 40, "speed": 400.0, "battery": 15.0, "range_km_full": 3000.0,
-              "charge_kw": 8.0, "vision_km": 700.0},
-    "tank": {"cost": 150.0, "hp": 200, "speed": 220.0, "battery": 40.0, "range_km_full": 2500.0,
-             "charge_kw": 20.0, "vision_km": 350.0},
-    "pioneer": {"cost": 300.0, "hp": 80, "speed": 120.0, "battery": 60.0, "range_km_full": 3500.0,
+    "infantry": {"cost": 50.0, "hp": 60, "speed": 450.0, "battery": 25.0, "range_km_full": 5000.0,
+                 "charge_kw": 5.0, "vision_km": 300.0, "damage": 12,
+                 "range_km": 320.0, "fire_rate": 8.0, "shot_kwh": 0.18},
+    "drone": {"cost": 90.0, "hp": 40, "speed": 1200.0, "battery": 37.5, "range_km_full": 7500.0,
+              "charge_kw": 8.0, "vision_km": 700.0, "damage": 14,
+              "range_km": 380.0, "fire_rate": 7.0, "shot_kwh": 0.3},
+    "tank": {"cost": 150.0, "hp": 200, "speed": 660.0, "battery": 100.0, "range_km_full": 6250.0,
+             "charge_kw": 20.0, "vision_km": 350.0, "damage": 26,
+             "range_km": 420.0, "fire_rate": 5.0, "shot_kwh": 0.65},
+    "pioneer": {"cost": 300.0, "hp": 80, "speed": 720.0, "battery": 150.0, "range_km_full": 8750.0,
                 "charge_kw": 20.0, "vision_km": 400.0},
 }
+COUNTERS = {"infantry": "drone", "drone": "tank", "tank": "infantry"}
+COUNTER_DAMAGE_MULTIPLIER = 1.75
+AUTO_RECHARGE_FRACTION = 0.2
 MAX_UNITS_PER_PLAYER = 60
 DOCK_RADIUS_KM = 160.0
 UNIT_SPAWN_OFFSET_KM = 120.0

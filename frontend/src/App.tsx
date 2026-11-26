@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Globe, type GlobeEvents } from "./globe/Globe";
 import { connect, playerId, type Connection } from "./net/socket";
-import type { Command, GameConfig, Snapshot } from "./types";
+import type { Command, GameConfig, Settlement, Snapshot } from "./types";
 import DuelPanel from "./ui/DuelPanel";
 import SettlementPanel from "./ui/SettlementPanel";
 import TopBar from "./ui/TopBar";
 import UnitPanel from "./ui/UnitPanel";
+import Lobby from "./ui/Lobby";
+import GameOver from "./ui/GameOver";
+import BasePanel from "./ui/BasePanel";
 
 export default function App() {
   const [config, setConfig] = useState<GameConfig | null>(null);
@@ -22,6 +25,26 @@ export default function App() {
   const focused = useRef<{ home: boolean; duel: string | null }>({ home: false, duel: null });
 
   const send = (command: Command) => connection.current?.send(command);
+  const restart = () => send({ type: "restart_match" });
+  const selectBase = useCallback((base: Settlement) => {
+    setSelectedSettlement(base.id);
+    setSelectedUnits(new Set());
+    globe.current?.focus(base.lat, base.lon);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!snap || snap.result || event.defaultPrevented || event.repeat || event.ctrlKey || event.altKey || event.metaKey || event.shiftKey) return;
+      if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) return;
+      if (!/^[1-9]$/.test(event.key)) return;
+      const base = snap.settlements.filter((s) => s.owner === snap.you.id && !s.duel)[Number(event.key) - 1];
+      if (!base) return;
+      event.preventDefault();
+      selectBase(base);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [snap, selectBase]);
 
   events.current = {
     pickUnits(ids) {
@@ -33,7 +56,7 @@ export default function App() {
       setSelectedUnits(new Set());
     },
     pickGround(lat, lon) {
-      if (snap && !snap.settlements.some((s) => s.owner === snap.you.id && !s.duel)) {
+      if (snap?.you.named && !snap.lobby.started) {
         send({ type: "found_first_settlement", lat, lon });
       } else {
         setSelectedUnits(new Set());
@@ -73,7 +96,21 @@ export default function App() {
     globe.current?.update(snap, config.mars_radius_km, selectedUnits, selectedSettlement);
   }, [snap, config, selectedUnits, selectedSettlement]);
 
+  useEffect(() => {
+    if (!snap) return;
+    const live = new Set(snap.units.map((u) => u.id));
+    setSelectedUnits((selected) => [...selected].every((id) => live.has(id))
+      ? selected : new Set([...selected].filter((id) => live.has(id))));
+  }, [snap]);
+
   // Point the camera at a new settlement or duel once, and open its panel.
+  useEffect(() => {
+    focused.current = { home: false, duel: null };
+    setSelectedSettlement(null);
+    setSelectedUnits(new Set());
+    setError(null);
+  }, [snap?.lobby.round_id]);
+
   useEffect(() => {
     if (!snap) return;
     const home = snap.settlements.find((s) => s.owner === snap.you.id && !s.duel);
@@ -95,16 +132,21 @@ export default function App() {
 
   const settlement = snap?.settlements.find((s) => s.id === selectedSettlement);
   const myUnits = snap?.units.filter((u) => u.owner === snap.you.id) ?? [];
-  const homeless = snap && !snap.settlements.some((s) => s.owner === snap.you.id && !s.duel);
+  const eliminated = snap?.lobby.started && !snap.result && !snap.settlements.some((s) => s.owner === snap.you.id && !s.duel);
 
   return (
     <div className="app">
       <div className="globe" ref={host} />
       {snap && config && (
         <>
-          <TopBar snap={snap} config={config} onStartDuel={(seed) => send({ type: "start_duel", seed })} />
+          <TopBar snap={snap} config={config} onRestart={restart} onStartDuel={(seed) => send({ type: "start_duel", seed })} onShowSun={() => {
+            setSelectedSettlement(null); setSelectedUnits(new Set()); globe.current?.focusSun();
+          }} />
           <DuelPanel snap={snap} onSelect={setSelectedSettlement} onStop={() => send({ type: "stop_duel" })} />
-          {settlement && (
+          <BasePanel bases={snap.settlements.filter((s) => s.owner === snap.you.id && !s.duel)} credits={snap.you.credits}
+            selected={selectedSettlement} onSelect={selectBase} />
+          {!snap.lobby.started && <Lobby snap={snap} config={config} send={send} />}
+          {settlement && !snap.result && (
             <SettlementPanel
               settlement={settlement}
               config={config}
@@ -117,16 +159,18 @@ export default function App() {
             units={myUnits}
             selected={selectedUnits}
             onSelect={(id) => setSelectedUnits(new Set([id]))}
+            onFound={(unit_id) => send({ type: "found_settlement", unit_id })}
           />
+          {snap.result && <GameOver result={snap.result} canRestart={snap.lobby.host_id === snap.you.id} onRestart={restart} />}
         </>
       )}
       <div className="messages">
         {status && <p className="panel">{status}</p>}
-        {homeless && <p className="panel">Click the planet to found your settlement.</p>}
+        {eliminated && <p className="panel">Your colony has fallen. You can keep watching the match.</p>}
         {error && <p className="panel warning">{error}</p>}
         {selectedUnits.size > 0 && <p className="panel">Right-click to move {selectedUnits.size} unit(s).</p>}
       </div>
-      <p className="controls">Drag to orbit · scroll to zoom · shift-drag to box-select · right-click to move</p>
+      <p className="controls">Drag to orbit · scroll to zoom · shift-drag to box-select · right-click to move · 1–9 select base</p>
     </div>
   );
 }

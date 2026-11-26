@@ -6,9 +6,11 @@ export interface GameConfig {
   mars_radius_km: number;
   sol_seconds: number;
   hour_seconds: number;
-  costs: { charger: number };
+  costs: { charger: number; turret: number };
   upgrades: { panel_kw: number; battery_kwh: number; charger_kw: number };
-  limits: { panels: number; satellites: number; charger_upgrades: number };
+  limits: { panels: number; satellites: number; charger_upgrades: number; turrets: number; players: number; player_name: number };
+  min_landing_spacing_km: number;
+  victory_lifetime_credits: number;
   unit_types: Record<UnitType, { cost: number; hp: number; speed: number; battery: number }>;
   duel_sols: number;
   duel_speed: number;
@@ -58,6 +60,9 @@ export interface HistorySample {
 }
 
 export interface Settlement {
+  hp: number;
+  max_hp: number;
+  turrets: number;
   id: string;
   owner: string;
   lat: number;
@@ -81,6 +86,7 @@ export interface Settlement {
 }
 
 export interface Unit {
+  returning: boolean;
   id: string;
   owner: string;
   type: UnitType;
@@ -114,6 +120,8 @@ export interface Player {
   id: string;
   name: string;
   color: string;
+  connected: boolean;
+  ready: boolean;
 }
 
 export interface Duel {
@@ -131,12 +139,17 @@ export interface Snapshot {
   t: number;
   subsolar_lat: number;
   subsolar_lon: number;
-  you: Player & { credits: number };
+  you: Omit<Player, "connected" | "ready"> & { credits: number; lifetime_credits: number; named: boolean; landing: [number, number] | null; eliminated: boolean };
   players: Player[];
   settlements: Settlement[];
   units: Unit[];
   storms: Storm[];
   duel: Duel | null;
+  lobby: { host_id: string | null; started: boolean; round_id: number };
+  fog: { width: number; height: number; cells: string };
+  ghosts: { id: string; owner: string; lat: number; lon: number; last_seen_t: number }[];
+  orbits: { owner: string; duel: ControllerName | null; satellites: number }[];
+  result: { winner_id: string | null; reason: string; players: (Pick<Player, "id" | "name" | "color"> & { lifetime_credits: number; metrics: Metrics })[] } | null;
 }
 
 export type ServerMessage =
@@ -145,8 +158,12 @@ export type ServerMessage =
   | { type: "error"; message: string };
 
 export type Command =
+  | { type: "restart_match" }
+  | { type: "join_lobby"; name: string }
+  | { type: "start_match" }
+  | { type: "found_settlement"; unit_id: string }
   | { type: "found_first_settlement"; lat: number; lon: number }
-  | { type: "build_panel" | "upgrade_battery" | "upgrade_charger" | "launch_satellite"; settlement_id: string }
+  | { type: "build_panel" | "upgrade_battery" | "upgrade_charger" | "launch_satellite" | "build_turret"; settlement_id: string }
   | { type: "set_controller"; settlement_id: string; controller: ControllerName }
   | { type: "spawn_unit"; settlement_id: string; unit_type: UnitType }
   | { type: "move_units"; unit_ids: string[]; lat: number; lon: number }

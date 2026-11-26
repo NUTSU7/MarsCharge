@@ -20,7 +20,7 @@ def test_optimizer_beats_naive(duel):
     assert opt.equalized_fuel_credits < naive.equalized_fuel_credits
     assert opt.service_pct >= naive.service_pct
     assert opt.unmet_kwh <= naive.unmet_kwh + 1e-6
-    # Satellites earn less per kWh than fuel costs, so the optimizer may shed them: judge on profit.
+    # Compare profit after fuel, wear and reserve equalization.
     assert opt.net_credits > naive.net_credits
 
 

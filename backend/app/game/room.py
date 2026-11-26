@@ -1,15 +1,17 @@
 """The single authoritative game room."""
 import logging
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field, fields, replace
 from itertools import count
 
 from app import config
+from app.energy.metrics import Metrics
 from app.energy.scenario import DuelScenario, build_duel
-from app.game import clock, commands, geo
+from app.game import clock, combat, commands, geo
 from app.game.settlement import Settlement
 from app.game.storms import StormSystem
 from app.game.units import Unit
+from app.game.visibility import Exploration, Vision
 
 log = logging.getLogger("marscharge.room")
 REQUEST_MIN_KWH = 0.5
@@ -22,6 +24,11 @@ class Player:
     color: str
     credits: float = config.START_CREDITS
     connected: bool = False
+    named: bool = False
+    landing: tuple[float, float] | None = None
+    lifetime_credits: float = 0.0
+    exploration: Exploration = field(default_factory=Exploration)
+    lost_energy: Metrics = field(default_factory=Metrics)
 
 
 @dataclass
@@ -39,11 +46,15 @@ class Duel:
 class GameRoom:
     def __init__(self, storm_seed: int | None = config.STORM_SEED):
         self.ticks = 0
+        self.round_id = 0
+        self.storm_seed = storm_seed
         self.players: dict[str, Player] = {}
         self.settlements: dict[str, Settlement] = {}
         self.units: dict[str, Unit] = {}
         self.storms = StormSystem(seed=storm_seed)
         self.duel: Duel | None = None
+        self.participants: tuple[str, ...] = ()
+        self.result: dict | None = None
         self.queue: deque[tuple[str, dict]] = deque()
         self.errors: deque[tuple[str, str]] = deque(maxlen=200)
         self._ids = count(1)
@@ -67,6 +78,8 @@ class GameRoom:
         """
         if player_id in self.players:
             return self.players[player_id]
+        if self.participants:
+            return None
         if len(self.players) >= config.MAX_PLAYERS:
             idle = next((p for p in self.players.values() if self._is_idle(p)), None)
             if idle is None:
@@ -88,11 +101,66 @@ class GameRoom:
             self.stop_duel()
         self.players.pop(player_id, None)
 
+    @property
+    def lobby_players(self) -> list[Player]:
+        return [p for p in self.players.values() if p.connected and p.named]
+
+    @property
+    def host_id(self) -> str | None:
+        return next((p.id for p in self.lobby_players), None)
+
+    def start_match(self, player: Player) -> None:
+        if player.id != self.host_id:
+            raise commands.CommandError("only the host can start the match")
+        ready = self.lobby_players
+        if not ready:
+            raise commands.CommandError("join the lobby first")
+        if any(p.landing is None for p in ready):
+            raise commands.CommandError("every joined player must pick a landing site")
+        for i, p in enumerate(ready):
+            if any(geo.haversine(*p.landing, *other.landing) < config.MIN_LANDING_SPACING_KM
+                   for other in ready[i + 1:]):
+                raise commands.CommandError("landing sites overlap; choose another site")
+        for p in ready:
+            self.found_settlement(p, *p.landing)
+        self.participants = tuple(p.id for p in ready)
+        self._observe()
+
+    def _observe(self) -> None:
+        for pid, vision in Vision.for_players(self).items():
+            exploration = self.players[pid].exploration
+            exploration.observe(self, pid, vision)
+            vision.mark_cells(exploration.cells)
+
+    def restart_match(self, player: Player) -> None:
+        if player.id != self.host_id:
+            raise commands.CommandError("only the host can restart the match")
+        if not self.participants:
+            raise commands.CommandError("there is no match to restart")
+        self.settlements.clear()
+        self.units.clear()
+        self.duel = None
+        self.participants = ()
+        self.result = None
+        self.queue.clear()
+        self.errors.clear()
+        self.ticks = 0
+        self.round_id += 1
+        self.storms = StormSystem(seed=self.storm_seed)
+        for p in self.players.values():
+            p.credits = config.START_CREDITS
+            p.lifetime_credits = 0.0
+            p.landing = None
+            p.exploration = Exploration()
+            p.lost_energy = Metrics()
+
     def submit(self, player_id: str, message: dict) -> None:
         self.queue.append((player_id, message))
 
     def _apply_commands(self) -> None:
         for _ in range(len(self.queue)):
+            if not self.queue:  # A restart discards remaining commands from the old match.
+                break
             player_id, message = self.queue.popleft()
             player = self.players.get(player_id)
             if player is None:
@@ -106,10 +174,10 @@ class GameRoom:
                 self.errors.append((player_id, "command failed"))
 
     # --- world changes --------------------------------------------------------
-    def found_settlement(self, player: Player, lat: float, lon: float) -> Settlement:
+    def found_settlement(self, player: Player, lat: float, lon: float, *, colony: bool = False) -> Settlement:
         sid = self.new_id("s")
         settlement = Settlement.found(sid, player.id, lat, lon, self.t_h, self.storms,
-                                      seed=len(self.settlements))
+                                      seed=len(self.settlements), colony=colony)
         self.settlements[sid] = settlement
         return settlement
 
@@ -125,9 +193,54 @@ class GameRoom:
     def release_unit(self, unit: Unit) -> None:
         """Undock: cancel the unit's outstanding charge request."""
         if unit.docked_at in self.settlements:
-            requests = self.settlements[unit.docked_at].energy.requests
-            requests[:] = [r for r in requests if r.source_id != unit.id]
+            settlement = self.settlements[unit.docked_at]
+            requests = settlement.energy.requests
+            remaining = [r for r in requests if r.source_id != unit.id]
+            if len(remaining) != len(requests):
+                requests[:] = remaining
+                settlement.runner.dirty = True
         unit.docked_at = None
+
+    def remove_unit(self, unit_id: str) -> None:
+        self.release_unit(self.units.pop(unit_id))
+
+    def destroy_settlement(self, sid: str) -> None:
+        site = self.settlements.pop(sid)
+        self._add_metrics(self.players[site.owner].lost_energy, replace(site.runner.metrics, soc_kwh=0))
+        for unit in self.units.values():
+            if unit.docked_at == sid:
+                unit.docked_at = None
+
+    @staticmethod
+    def _add_metrics(total: Metrics, source: Metrics) -> None:
+        for metric in fields(Metrics):
+            name = metric.name
+            old, new = getattr(total, name), getattr(source, name)
+            setattr(total, name, max(old, new) if name == "peak_gen_kw" else old + new)
+
+    def _finish(self, winner_id: str | None, reason: str) -> None:
+        summary = []
+        for pid in self.participants:
+            p = self.players[pid]
+            metrics = replace(p.lost_energy)
+            for site in self.settlements.values():
+                if site.owner == pid and not site.duel:
+                    self._add_metrics(metrics, site.runner.metrics)
+            summary.append({"id": pid, "name": p.name, "color": p.color,
+                            "lifetime_credits": round(p.lifetime_credits, 2),
+                            "metrics": metrics.as_dict()})
+        self.result = {"winner_id": winner_id, "reason": reason, "players": summary}
+
+    def _check_conquest(self) -> None:
+        if len(self.participants) < config.CONQUEST_MIN_PLAYERS:
+            return
+        alive = {s.owner for s in self.settlements.values() if not s.duel}
+        for unit in list(self.units.values()):
+            if unit.owner not in alive:
+                self.remove_unit(unit.id)
+        if len(alive) <= config.CONQUEST_SETTLEMENT_OWNERS:
+            winner = next(iter(alive)) if len(alive) == 1 else None
+            self._finish(winner, "conquest" if winner else "draw")
 
     def start_duel(self, player: Player, seed: int) -> None:
         if self.duel is not None and self.duel.owner != player.id:
@@ -156,16 +269,45 @@ class GameRoom:
         self.ticks += 1
         dt_h = clock.hours(1.0 / config.TICK_HZ)
         self.storms.update(self.t_h)
-        for unit in self.units.values():
-            unit.advance(dt_h)
-            self._dock(unit)
-            if not unit.moving and unit.docked_at is None:
-                # Parked in the field: a small roof panel slowly refills it, so nobody is stranded.
-                sun = clock.illumination(unit.lat, unit.lon, self.t)
-                unit.battery_kwh = min(unit.battery_max_kwh,
-                                       unit.battery_kwh + config.UNIT_TRICKLE_KW * sun * dt_h)
-        for settlement in list(self.settlements.values()):
-            self._run_energy(settlement)
+        if self.participants and not self.result:
+            for unit in self.units.values():
+                self._auto_recharge(unit)
+                unit.advance(dt_h)
+                self._dock(unit)
+                if not unit.moving and unit.docked_at is None:
+                    sun = clock.illumination(unit.lat, unit.lon, self.t)
+                    unit.battery_kwh = min(unit.battery_max_kwh,
+                                           unit.battery_kwh + config.UNIT_TRICKLE_KW * sun * dt_h)
+            combat.resolve(self)
+            self._check_conquest()
+            self._observe()
+        for settlement in self.settlements.values():
+            if settlement.duel or (self.participants and not self.result):
+                self._run_energy(settlement)
+
+    def _auto_recharge(self, unit: Unit) -> None:
+        if unit.docked_at or unit.auto_recharge_override or not (unit.low_battery or unit.recharge_target):
+            return
+        if unit.recharge_target in self.settlements and unit.moving:
+            return
+        reachable = []
+        for s in self.settlements.values():
+            if s.owner != unit.owner or s.duel:
+                continue
+            distance = geo.haversine(unit.lat, unit.lon, s.lat, s.lon)
+            travel = max(0.0, distance - config.DOCK_RADIUS_KM + 1e-6)
+            if travel * unit.kwh_per_km <= unit.battery_kwh:
+                reachable.append((distance, s.id, travel))
+        unit.origin = unit.target = None
+        unit.recharge_target = None
+        if reachable:
+            _, sid, travel = min(reachable)
+            if travel > 1e-6:
+                s = self.settlements[sid]
+                target = geo.destination(unit.lat, unit.lon, geo.bearing(unit.lat, unit.lon, s.lat, s.lon),
+                                         travel)
+                unit.order_move(*target)
+                unit.recharge_target = sid
 
     def _dock(self, unit: Unit) -> None:
         if unit.moving:
@@ -177,6 +319,8 @@ class GameRoom:
             unit.docked_at = min(near)[1] if near else None
         if unit.docked_at is None:
             return
+        unit.auto_recharge_override = False
+        unit.recharge_target = None
         settlement = self.settlements[unit.docked_at]
         need = unit.battery_max_kwh - unit.battery_kwh
         requests = settlement.energy.requests
@@ -210,4 +354,9 @@ class GameRoom:
                     unit.battery_kwh = min(unit.battery_max_kwh, unit.battery_kwh + kwh)
             if not duel and settlement.owner in self.players:
                 # The duel is a sandbox; only real settlements move the player's credits.
-                self.players[settlement.owner].credits += flows.income - flows.fuel_cost
+                player = self.players[settlement.owner]
+                player.credits += flows.income - flows.fuel_cost
+                player.lifetime_credits += flows.income
+                if player.lifetime_credits >= config.VICTORY_LIFETIME_CREDITS:
+                    self._finish(player.id, "economic")
+                    return

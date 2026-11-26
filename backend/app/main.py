@@ -40,10 +40,11 @@ class Server:
         deadline = loop.time()
         while True:
             try:
-                await loop.run_in_executor(self._executor, self.room.tick)
+                snapshots = await loop.run_in_executor(
+                    self._executor, self._tick_and_view, tuple(self.sockets), every)
                 self._flush_errors()
-                if self.room.ticks % every == 0:
-                    self._broadcast()
+                for player_id, payload in snapshots:
+                    self._spawn(self.send(player_id, payload))
             except Exception:
                 log.exception("tick failed")
             deadline += period
@@ -57,9 +58,17 @@ class Server:
             player_id, message = self.room.errors.popleft()
             self._spawn(self.send(player_id, {"type": "error", "message": message}, drop=False))
 
-    def _broadcast(self) -> None:
-        for player_id in list(self.sockets):
-            self._spawn(self.send(player_id, build_view(self.room, player_id)))
+    def _tick_and_view(self, player_ids: tuple[str, ...], every: int) -> list[tuple[str, dict]]:
+        self.room.tick()
+        if self.room.ticks % every:
+            return []
+        return [(pid, build_view(self.room, pid)) for pid in player_ids if pid in self.room.players]
+
+    def connect_player(self, player_id: str):
+        player = self.room.join(player_id)
+        if player is not None:
+            player.connected = True
+        return player
 
     def _spawn(self, coroutine) -> None:
         task = asyncio.create_task(coroutine)
@@ -77,7 +86,7 @@ class Server:
             await asyncio.wait_for(socket.send_text(json.dumps(payload)), SEND_TIMEOUT_S)
         except Exception:
             if self.sockets.get(player_id) is socket:
-                del self.sockets[player_id]
+                await socket.close()
         finally:
             if drop:
                 self._sending.discard(player_id)
@@ -124,23 +133,27 @@ async def websocket(socket: WebSocket, player_id: str) -> None:
         return
     # Joining can evict an idle player, so it runs on the tick thread, between ticks.
     player = await asyncio.get_running_loop().run_in_executor(
-        server._executor, server.room.join, player_id)
+        server._executor, server.connect_player, player_id)
     if player is None:
-        await socket.close(4001, "room is full")
+        if server.room.participants:
+            await socket.close(4003, "match already started")
+        else:
+            await socket.close(4001, "room is full")
         return
-    player.connected = True
     old = server.sockets.pop(player_id, None)
-    await socket.send_text(json.dumps({"type": "welcome", "player_id": player_id,
-                                       "config": static_config()}))
     server.sockets[player_id] = socket
-    if old is not None:
-        try:
-            await old.close(4002, "connected from another tab")
-        except Exception:
-            pass
     try:
-        while True:
+        await socket.send_text(json.dumps({"type": "welcome", "player_id": player_id,
+                                           "config": static_config()}))
+        if old is not None:
+            try:
+                await old.close(4002, "connected from another tab")
+            except Exception:
+                pass
+        while server.sockets.get(player_id) is socket:
             text = await socket.receive_text()
+            if server.sockets.get(player_id) is not socket:
+                break
             if len(text) > MAX_MESSAGE_CHARS or len(server.room.queue) >= MAX_QUEUE:
                 continue
             try:

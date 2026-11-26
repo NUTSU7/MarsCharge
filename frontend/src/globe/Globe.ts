@@ -32,6 +32,8 @@ const planetShader = {
   fragmentShader: `
     uniform sampler2D map;
     uniform vec3 sun;
+    uniform sampler2D fogMap;
+    uniform bool fogEnabled;
     varying vec2 vUv;
     varying vec3 vNormalW;
     varying vec3 vView;
@@ -46,6 +48,12 @@ const planetShader = {
       color += vec3(0.35, 0.14, 0.06) * exp(-pow(c * 11.0, 2.0)) * 0.35;
       float rim = pow(1.0 - max(dot(n, normalize(vView)), 0.0), 3.0);
       color += vec3(0.8, 0.45, 0.3) * rim * (0.08 + 0.5 * day);
+      if (fogEnabled) {
+        vec2 fogUv = vec2((atan(-n.z, n.x) + 3.14159265) / 6.2831853,
+                          (asin(clamp(n.y, -1.0, 1.0)) + 1.5707963) / 3.14159265);
+        float sight = texture2D(fogMap, fogUv).r;
+        color *= sight > 0.75 ? 1.0 : sight > 0.25 ? 0.42 : 0.09;
+      }
       gl_FragColor = vec4(color, 1.0);
       #include <colorspace_fragment>
     }`,
@@ -58,11 +66,18 @@ export class Globe {
   private controls: OrbitControls;
   private planet: THREE.ShaderMaterial;
   private sunLight = new THREE.DirectionalLight(0xfff1e0, 2.2);
+  private sunDisc = new THREE.Mesh(new THREE.SphereGeometry(0.28, 32, 16),
+    new THREE.MeshBasicMaterial({ color: 0xffedb3 }));
+  private sunHalo = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: sunGlow(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  }));
   private sun = new THREE.Vector3(1, 0, 0);
   private sunGoal = new THREE.Vector3(1, 0, 0);
   private markers = new MarkerLayer();
   private storms = new StormLayer();
   private snapshot: Snapshot | null = null;
+  private fog = new THREE.DataTexture(new Uint8Array(180 * 90), 180, 90, THREE.RedFormat);
+  private fogCells = "";
   private clock = new THREE.Clock();
   private cleanup: (() => void)[] = [];
 
@@ -72,7 +87,8 @@ export class Globe {
     host.appendChild(canvas);
 
     this.planet = new THREE.ShaderMaterial({
-      uniforms: { map: { value: proceduralMars() }, sun: { value: this.sun } },
+      uniforms: { map: { value: proceduralMars() }, sun: { value: this.sun },
+        fogMap: { value: this.fog }, fogEnabled: { value: false } },
       ...planetShader,
     });
     // A real Mars map replaces the generated one when public/textures/mars.jpg exists.
@@ -83,6 +99,8 @@ export class Globe {
     }, undefined, () => {});
     this.scene.add(new THREE.Mesh(new THREE.SphereGeometry(1, 128, 96), this.planet));
     this.scene.add(this.sunLight, new THREE.AmbientLight(0x8899bb, 0.35));
+    this.sunHalo.scale.setScalar(2.5);
+    this.scene.add(this.sunDisc, this.sunHalo);
     this.scene.add(this.markers.group, this.storms.group, starField());
 
     this.camera.position.copy(toVector(15, -20, 3.2));
@@ -90,7 +108,7 @@ export class Globe {
     this.controls.enablePan = false;
     this.controls.enableDamping = true;
     this.controls.minDistance = 1.25;
-    this.controls.maxDistance = 6;
+    this.controls.maxDistance = 30;
     this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY };
 
     this.cleanup.push(attachSelection(host, canvas, {
@@ -112,6 +130,12 @@ export class Globe {
   update(snap: Snapshot, marsRadiusKm: number, units: Set<string>, settlement: string | null) {
     const first = this.snapshot === null;
     this.snapshot = snap;
+    if (snap.fog.cells !== this.fogCells) {
+      this.fogCells = snap.fog.cells;
+      this.fog.image = { data: Uint8Array.from(snap.fog.cells, (v) => Number(v) * 127), width: snap.fog.width, height: snap.fog.height };
+      this.fog.needsUpdate = true;
+    }
+    this.planet.uniforms.fogEnabled.value = snap.lobby.started && !snap.you.eliminated;
     this.sunGoal = toVector(snap.subsolar_lat, snap.subsolar_lon);
     if (first) this.sun.copy(this.sunGoal);
     this.markers.update(snap, units, settlement);
@@ -123,11 +147,18 @@ export class Globe {
     this.controls.update();
   }
 
+  focusSun() {
+    // View perpendicular to the sunlight so both Mars and the Sun fit in the frame.
+    this.camera.position.set(-this.sun.z, 0.35, this.sun.x).normalize().multiplyScalar(24);
+    this.controls.update();
+  }
+
   dispose() {
     this.renderer.setAnimationLoop(null);
     this.cleanup.forEach((f) => f());
     this.controls.dispose();
     this.renderer.dispose();
+    this.fog.dispose();
     this.renderer.domElement.remove();
   }
 
@@ -145,6 +176,8 @@ export class Globe {
     const blend = 1 - Math.exp(-delta * 10);
     this.sun.lerp(this.sunGoal, blend).normalize();
     this.sunLight.position.copy(this.sun).multiplyScalar(5);
+    this.sunDisc.position.copy(this.sun).multiplyScalar(8);
+    this.sunHalo.position.copy(this.sunDisc.position);
     // Rotate more slowly when zoomed in.
     this.controls.rotateSpeed = Math.min(1, (this.camera.position.length() - 1) * 0.5);
     this.controls.update();
@@ -183,6 +216,19 @@ export class Globe {
     }
     this.events().pickUnits(ids);
   }
+}
+
+function sunGlow(): THREE.CanvasTexture {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext("2d")!;
+  const glow = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  glow.addColorStop(0, "rgba(255,245,200,1)");
+  glow.addColorStop(0.25, "rgba(255,185,80,0.55)");
+  glow.addColorStop(1, "rgba(255,120,30,0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(canvas);
 }
 
 function starField(): THREE.Points {

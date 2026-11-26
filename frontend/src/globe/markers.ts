@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { Settlement, Snapshot, UnitType } from "../types";
+import type { Snapshot, UnitType } from "../types";
 import { toVector } from "./picking";
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -52,6 +52,8 @@ export class MarkerLayer {
   readonly group = new THREE.Group();
   readonly settlements = new Map<string, Marker>();
   readonly units = new Map<string, Marker>();
+  private ghosts = new Map<string, Marker>();
+  private landings = new Map<string, Marker>();
   private satellites = new Map<string, { meshes: THREE.Mesh[]; axis: THREE.Vector3; anchor: THREE.Vector3 }>();
   private paths = new THREE.Group();
 
@@ -79,7 +81,14 @@ export class MarkerLayer {
       ringSize: 0.014,
     }), (id) => selectedUnits.has(id));
 
-    this.updateSatellites(snap.settlements);
+    this.sync(this.ghosts, snap.ghosts, 1.004, () => ({
+      body: new THREE.Mesh(baseGeometry, new THREE.MeshBasicMaterial({ color: "#98a1b1", transparent: true, opacity: 0.35 })),
+      ringSize: 0.034,
+    }), () => false);
+    this.sync(this.landings, !snap.lobby.started && snap.you.landing ? [{ id: "landing", lat: snap.you.landing[0], lon: snap.you.landing[1] }] : [], 1.006, () => ({
+      body: new THREE.Mesh(baseGeometry, bodyMaterial(snap.you.color)), ringSize: 0.04,
+    }), () => true);
+    this.updateSatellites(snap.orbits);
     this.updatePaths(snap, selectedUnits);
   }
 
@@ -116,17 +125,19 @@ export class MarkerLayer {
     }
   }
 
-  private updateSatellites(settlements: Settlement[]) {
+  private updateSatellites(orbits: Snapshot["orbits"]) {
     const seen = new Set<string>();
-    for (const s of settlements) {
-      seen.add(s.id);
-      let entry = this.satellites.get(s.id);
+    for (const s of orbits) {
+      const id = `${s.owner}:${s.duel ?? "match"}`;
+      seen.add(id);
+      let entry = this.satellites.get(id);
       if (!entry) {
-        const anchor = toVector(s.lat, s.lon, ORBIT_RADIUS);
-        // An orbit plane that passes over the settlement.
-        const tilt = toVector(s.lat + 50, s.lon + 70);
+        // Public orbit tracks depend only on the owner, never a hidden ground site.
+        const phase = [...s.owner].reduce((n, c) => n + c.charCodeAt(0), 0) % 360;
+        const anchor = toVector(20, phase, ORBIT_RADIUS);
+        const tilt = toVector(70, phase + 70);
         entry = { meshes: [], anchor, axis: anchor.clone().cross(tilt).normalize() };
-        this.satellites.set(s.id, entry);
+        this.satellites.set(id, entry);
       }
       while (entry.meshes.length < s.satellites) {
         const mesh = new THREE.Mesh(satelliteGeometry, satelliteMaterial);
@@ -166,7 +177,7 @@ export class MarkerLayer {
   }
 
   animate(time: number, blend: number) {
-    for (const marker of [...this.settlements.values(), ...this.units.values()]) {
+    for (const marker of [...this.settlements.values(), ...this.units.values(), ...this.ghosts.values(), ...this.landings.values()]) {
       marker.root.position.lerp(marker.goal, blend).setLength(marker.goal.length());
       marker.root.quaternion.setFromUnitVectors(UP, marker.root.position.clone().normalize());
     }

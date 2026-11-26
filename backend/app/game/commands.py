@@ -25,9 +25,18 @@ def command(name: str) -> Callable[[Handler], Handler]:
 
 
 def dispatch(room: "GameRoom", player: "Player", message: dict) -> None:
-    handler = HANDLERS.get(str(message.get("type")))
+    kind = str(message.get("type"))
+    handler = HANDLERS.get(kind)
     if handler is None:
         raise CommandError(f"unknown command: {message.get('type')!r}")
+    if kind in ("join_lobby", "found_first_settlement", "start_match"):
+        if room.participants:
+            raise CommandError("the match has already started")
+    elif kind not in ("start_duel", "stop_duel", "restart_match"):
+        if room.result:
+            raise CommandError("the match has ended")
+        if player.id not in room.participants:
+            raise CommandError("join the lobby and wait for the host to start")
     handler(room, player, message)
 
 
@@ -58,15 +67,60 @@ def _pay(player: "Player", cost: float) -> None:
 
 # --- commands -----------------------------------------------------------------
 
+@command("restart_match")
+def restart_match(room, player, msg):
+    room.restart_match(player)
+
+
+@command("join_lobby")
+def join_lobby(room, player, msg):
+    name = msg.get("name")
+    if not isinstance(name, str) or not 1 <= len(name.strip()) <= config.PLAYER_NAME_MAX_LENGTH:
+        raise CommandError(f"name must be 1–{config.PLAYER_NAME_MAX_LENGTH} characters")
+    name = name.strip()
+    if not name.isprintable():
+        raise CommandError("name must use printable characters")
+    player.name = name
+    player.named = True
+
+
 @command("found_first_settlement")
 def found_first_settlement(room, player, msg):
+    if not player.named:
+        raise CommandError("enter a name before choosing a landing site")
     lat, lon = _number(msg, "lat", -90, 90), _number(msg, "lon", -180, 180)
-    if any(s.owner == player.id and not s.duel for s in room.settlements.values()):
-        raise CommandError("you already have a settlement")
-    if any(geo.haversine(lat, lon, s.lat, s.lon) < config.MIN_SETTLEMENT_SPACING_KM
+    if any(geo.haversine(lat, lon, *p.landing) < config.MIN_LANDING_SPACING_KM
+           for p in room.lobby_players if p.id != player.id and p.landing is not None):
+        raise CommandError(f"landing sites must be {config.MIN_LANDING_SPACING_KM:g} km apart")
+    player.landing = (lat, lon)
+
+
+@command("start_match")
+def start_match(room, player, msg):
+    room.start_match(player)
+
+
+@command("found_settlement")
+def found_settlement(room, player, msg):
+    pioneer = room.units.get(str(msg.get("unit_id")))
+    if pioneer is None or pioneer.owner != player.id or pioneer.type != "pioneer":
+        raise CommandError("select one of your Pioneers")
+    if pioneer.moving:
+        raise CommandError("wait for the Pioneer to stop")
+    if any(geo.haversine(pioneer.lat, pioneer.lon, s.lat, s.lon) < config.MIN_SETTLEMENT_SPACING_KM
            for s in room.settlements.values() if not s.duel):
         raise CommandError("too close to another settlement")
-    room.found_settlement(player, lat, lon)
+    room.found_settlement(player, pioneer.lat, pioneer.lon, colony=True)
+    room.remove_unit(pioneer.id)
+
+
+@command("build_turret")
+def build_turret(room, player, msg):
+    s = _own_settlement(room, player, msg)
+    if len(s.turret_ready_h) >= config.MAX_TURRETS:
+        raise CommandError("turret limit reached")
+    _pay(player, config.TURRET_COST)
+    s.turret_ready_h.append(room.t_h)
 
 
 @command("build_panel")
@@ -147,6 +201,8 @@ def move_units(room, player, msg):
         if not unit.depleted:
             room.release_unit(unit)
             unit.order_move(*target)
+            unit.recharge_target = None
+            unit.auto_recharge_override = True
 
 
 @command("start_duel")

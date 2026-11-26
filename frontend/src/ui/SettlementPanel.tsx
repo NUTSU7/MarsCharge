@@ -12,7 +12,7 @@ interface Props {
 export default function SettlementPanel({ settlement: s, config, credits, mine, send }: Props) {
   const editable = mine && !s.duel;
   const { costs, upgrades, limits } = config;
-  const build = (type: "build_panel" | "upgrade_battery" | "upgrade_charger" | "launch_satellite") =>
+  const build = (type: "build_panel" | "upgrade_battery" | "upgrade_charger" | "launch_satellite" | "build_turret") =>
     () => send({ type, settlement_id: s.id });
   const f = s.flows;
 
@@ -28,6 +28,7 @@ export default function SettlementPanel({ settlement: s, config, credits, mine, 
       {!s.fuel_available && <p className="warning">Out of credits: generator offline</p>}
       {f.unmet_kw > 0.01 && <p className="warning">Blackout: {f.unmet_kw.toFixed(1)} kW unmet</p>}
       <dl>
+        {!s.duel && <><dt>Health</dt><dd>{s.hp.toFixed(0)} / {s.max_hp}</dd><dt>Turrets</dt><dd>{s.turrets} · work through blackouts</dd></>}
         <dt>Solar</dt><dd>{f.solar_kw.toFixed(1)} kW · {s.panels} panels</dd>
         <dt>Generator</dt><dd>{f.gen_kw.toFixed(1)} kW</dd>
         <dt>Load</dt><dd>{f.load_kw.toFixed(1)} kW (vehicles {f.ev_kw.toFixed(1)})</dd>
@@ -56,6 +57,7 @@ export default function SettlementPanel({ settlement: s, config, credits, mine, 
       {editable && (
         <>
           <div className="actions">
+            <button disabled={credits < costs.turret || s.turrets >= limits.turrets} onClick={build("build_turret")}>Build turret<span>{costs.turret} cr · {s.turrets}/{limits.turrets}</span></button>
             <button disabled={credits < s.next_panel_cost || s.panels >= limits.panels} onClick={build("build_panel")}>
               Solar panel +{upgrades.panel_kw} kW<span>{s.next_panel_cost} cr</span>
             </button>

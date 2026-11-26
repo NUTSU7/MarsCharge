@@ -1,5 +1,5 @@
 """A settlement: buildings plus the energy plant its controller runs."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app import config
 from app.energy.model import ChargeRequest, EnergyState
@@ -17,11 +17,20 @@ class Settlement:
     duel: str | None = None           # "naive" / "optimized" for the sandboxed duel pair
     battery_upgrades: int = 0
     charger_upgrades: int = 0
+    hp: float = config.SETTLEMENT_HP
+    turret_ready_h: list[float] = field(default_factory=list)
 
     @classmethod
     def found(cls, sid: str, owner: str, lat: float, lon: float, t_h: float,
-              weather: StormSystem, seed: int) -> "Settlement":
-        runner = EnergyRunner(EnergyState(), lat, lon, weather, t_h, "optimized", seed, label=sid)
+              weather: StormSystem, seed: int, colony: bool = False) -> "Settlement":
+        state = EnergyState()
+        if colony:
+            capacity = config.COLONY_BATTERY_KWH
+            state = EnergyState(panels=config.COLONY_PANELS, capacity_kwh=capacity,
+                                soc_kwh=capacity * config.START_SOC_FRACTION,
+                                batt_power_kw=capacity * config.BATTERY_C_RATE,
+                                gen_max_kw=0.0, gen_min_kw=0.0, satellites=0)
+        runner = EnergyRunner(state, lat, lon, weather, t_h, "optimized", seed, label=sid)
         return cls(sid, owner, lat, lon, runner)
 
     @property

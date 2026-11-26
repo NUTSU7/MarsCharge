@@ -4,13 +4,14 @@ interface Props {
   units: Unit[];
   selected: Set<string>;
   onSelect(id: string): void;
+  onFound(id: string): void;
 }
 
 const bar = (value: number, max: number, color: string) => (
   <div className="bar"><div style={{ width: `${(100 * value) / max}%`, background: color }} /></div>
 );
 
-export default function UnitPanel({ units, selected, onSelect }: Props) {
+export default function UnitPanel({ units, selected, onSelect, onFound }: Props) {
   if (!units.length) return null;
   return (
     <footer className="units panel">
@@ -23,12 +24,14 @@ export default function UnitPanel({ units, selected, onSelect }: Props) {
           {bar(u.battery_kwh, u.battery_max_kwh, "#4a9fe0")}
           <em>
             {u.battery_kwh <= 0.001 ? "depleted"
+              : u.returning ? "returning to charge"
               : u.moving ? "moving"
               : u.docked_at ? (u.battery_max_kwh - u.battery_kwh > 0.5 ? "charging" : "docked")
               : "idle"}
           </em>
         </button>
       ))}
+      {units.filter((u) => selected.has(u.id) && u.type === "pioneer").map((u) => <button key={`found-${u.id}`} disabled={u.moving} onClick={() => onFound(u.id)}>Found colony<br />(consumes Pioneer)</button>)}
     </footer>
   );
 }

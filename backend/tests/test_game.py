@@ -25,7 +25,10 @@ def command(room, kind, **kw):
 def room():
     r = GameRoom(storm_seed=None)
     r.join("p")
+    r.players["p"].connected = True
+    command(r, "join_lobby", name="Player")
     command(r, "found_first_settlement", lat=0, lon=0)
+    command(r, "start_match")
     return r
 
 
@@ -43,6 +46,8 @@ def test_five_players_with_distinct_colours():
 
 
 def test_full_room_frees_the_slot_of_an_idle_disconnected_player(room):
+    # Slot eviction is a lobby operation; started matches admit reconnects only.
+    room.participants = ()
     for i in range(4):
         r = room.join(str(i))
         r.connected = True
@@ -118,7 +123,7 @@ def test_depleted_unit_stops(room):
         if unit.depleted:
             break
     assert unit.depleted and not unit.moving
-    assert geo.haversine(0, 0, unit.lat, unit.lon) < 2100
+    assert geo.haversine(0, 0, unit.lat, unit.lon) < config.UNIT_TYPES["infantry"]["range_km_full"] + config.UNIT_SPAWN_OFFSET_KM
     run(room, 24)                            # a sol of roof-panel trickle: it can drive again
     assert unit.battery_kwh > 1.0 and not unit.depleted
 

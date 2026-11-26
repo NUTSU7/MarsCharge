@@ -50,15 +50,30 @@ dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
 .unit { flex: 0 0 108px; display: flex; flex-direction: column; gap: 2px; text-align: left; font-size: 11px; }
 .unit b { text-transform: capitalize; }
 .unit em { color: #9aa3b5; }
+.bases { position: absolute; top: 72px; left: 8px; display: flex; gap: 6px; padding: 6px; max-width: min(480px, calc(100% - 390px)); overflow-x: auto; }
+.base-card { flex: 0 0 175px; display: flex; flex-direction: column; gap: 3px; text-align: left; font-size: 11px; }
+.base-card .bar { width: 100%; }
+.base-card kbd { display: inline-block; padding: 0 4px; border: 1px solid #ffffff40; border-radius: 3px; color: #ffb066; }
+.bases:has(~ .lobby) { display: none; }
+.app:has(.bases) .duel { top: 275px; max-height: calc(100% - 410px); }
 .bar { height: 4px; background: #ffffff22; border-radius: 2px; overflow: hidden; }
 .bar div { height: 100%; }
 
 .messages { position: absolute; top: 72px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; pointer-events: none; }
 .messages p { padding: 6px 12px; margin: 0 0 6px; }
 .controls { position: absolute; bottom: 4px; left: 12px; margin: 0; font-size: 11px; color: #9aa3b5; pointer-events: none; }
+.lobby { position: absolute; top: 125px; right: 12px; width: 300px; padding: 18px; max-height: calc(100% - 210px); overflow: auto; }
+.lobby form { display: flex; flex-wrap: wrap; gap: 10px; }
+.lobby input { background: #0008; color: inherit; border: 1px solid #ffffff44; padding: 6px; width: 95%; margin-top: 6px; }
+.lobby ul { padding-left: 18px; }
+.game-over { position: absolute; inset: 0; display: grid; place-items: center; background: #000a; z-index: 10; }
+.game-over section { max-width: calc(100vw - 64px); padding: 24px; }
+.results-scroll { overflow-x: auto; }
+.game-over td, .game-over th { padding: 8px; text-align: right; }
+.game-over th:first-child { text-align: left; }
 
 /* The top bar wraps onto a second row on narrow windows. */
 @media (max-width: 1150px) {
-  .settlement, .duel, .messages { top: 112px; }
+  .settlement, .duel, .messages, .bases { top: 112px; }
   .settlement, .duel { max-height: calc(100% - 240px); }
 }

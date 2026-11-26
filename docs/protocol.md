@@ -12,7 +12,8 @@
 
 When the room is full, a new id takes the slot of a disconnected player who owns no settlement
 and no units (their duel is removed). Close codes: `4000` invalid id, `4001` room full (5 players), `4002` replaced by a newer
-connection of the same player. The client does not retry after these.
+connection of the same player, `4003` match started (new IDs cannot join after Start).
+The client does not retry after these. Existing player IDs always reconnect, even after elimination.
 
 ## Server to client
 
@@ -30,7 +31,12 @@ JSON objects with a `type`. Commands are queued and applied at the next 10 Hz ti
 
 | type | fields | rules |
 |---|---|---|
-| `found_first_settlement` | `lat`, `lon` | One per player, at least 150 km from any settlement. |
+| `join_lobby` | `name` | Trimmed printable name, 1–24 characters. Assigns the existing player's colour. Lobby only. |
+| `found_first_settlement` | `lat`, `lon` | Lobby landing selection; requires a name, at least 650 km from other connected players' choices. May be changed until Start. |
+| `start_match` | none | First connected named player is host. Every connected named player must have a valid landing. Creates their starter settlements atomically; freezes participant IDs. |
+| `restart_match` | none | Current host only; allowed during play or after game over. Returns everyone to the lobby, preserving player IDs/names/colours/connections while resetting game state, landing choices, credits, metrics, fog and duel. Pending commands from the previous match are discarded. |
+| `found_settlement` | `unit_id` | Own stationary Pioneer, at least 150 km from every non-duel settlement. Consumes Pioneer. Colony: 1 panel, 50 kWh capacity at 80%, 25 kW charger, no generator/satellite. |
+| `build_turret` | `settlement_id` | 250 credits, max 3 per settlement, no power draw. |
 | `build_panel` | `settlement_id` | `next_panel_cost` credits (120 × 1.05 per extra panel), max 40 panels. |
 | `upgrade_battery` | `settlement_id` | +200 kWh for 200 / 350 / 600 / 900 / 1300 credits. Battery power scales to 0.25 kW per kWh. |
 | `upgrade_charger` | `settlement_id` | +25 kW for 150 credits, max 6. |
@@ -42,16 +48,22 @@ JSON objects with a `type`. Commands are queued and applied at the next 10 Hz ti
 | `stop_duel` | none | Removes your duel. |
 
 Settlement commands need a settlement you own that is not part of a duel.
+Gameplay commands require a started, unfinished match and a participating player.
+The duel commands remain available before, during, and after a match.
 
 ## Snapshot
 
 ```text
 t                       game time, real seconds since the room started
 subsolar_lat, subsolar_lon
-you                     {id, name, color, credits}     at or below 0 the generators of your settlements stop
-players[]               {id, name, color}
+you                     {id, name, color, credits, lifetime_credits, named, landing: [lat,lon]|null, eliminated: bool}
+                        at or below 0 credits the generators stop; lifetime_credits never decreases
+players[]               {id, name, color, connected, ready} (named players only)
+lobby                   {host_id: id|null, started: bool, round_id: int}
+                        round_id increments on restart; clients clear selection and camera-focus bookkeeping
 settlements[]
   id, owner, lat, lon
+  hp, max_hp, turrets
   duel                  null | "naive" | "optimized"
   controller            "naive" | "optimized"
   panels, satellites
@@ -74,7 +86,16 @@ settlements[]
   solve_ms              duration of the last dispatch
 units[]                 {id, owner, type, lat, lon, hp, max_hp, battery_kwh, battery_max_kwh,
                          vision_km, damage|null, range_km|null, fire_rate|null, moving,
-                         docked_at|null, target [lat, lon]|null}
+                         docked_at|null, target [lat, lon]|null, returning: bool}
+                        enemy movement targets and docking IDs are redacted
+ghosts[]                {id, owner, lat, lon, last_seen_t} (remembered enemy settlements only)
+fog                     {width: 180, height: 90, cells: string}
+                        row-major from south to north, west to east; 2° cell centres
+                        '0' unexplored, '1' explored outside vision, '2' currently visible
+orbits[]                {owner, duel: null|"naive"|"optimized", satellites: count}
+                        global satellite totals; no hidden settlement IDs or coordinates
+result                  null | {winner_id: id|null, reason: "conquest"|"economic"|"draw",
+                                players: [{id, name, color, lifetime_credits, metrics}]}
 storms[]                {id, lat, lon, radius_km, bearing, speed_kmh, intensity, duel}
                         duel=true: a scripted duel storm, positioned on the duel's clock; it
                         affects only the duel settlements (the client tints it)
@@ -84,3 +105,22 @@ duel                    null | {owner, seed, sols, speed, elapsed_h, finished,
 
 Angles are degrees (longitude -180..180, east positive), distances km, energy kWh, power kW.
 One game-hour is 10 s and one sol is 24 game-hours.
+
+An eliminated participant (no non-duel settlements left) receives all remaining settlements and
+units, no ghosts, and a fog grid entirely filled with '2'. Active players and lobby players retain
+the regular information boundaries. Private energy history/metrics and enemy order targets remain
+owner-only even for spectators.
+
+Entity visibility uses exact great-circle distance to the union of the viewer's units and
+settlements, independently of the sampled terrain grid. Own entities and duel sites are always
+included. Enemy entities are omitted outside current sight; ghosts contain only last-seen identity,
+owner and position. A destroyed ghost disappears when its old position is revisited. Exploration
+continues for disconnected players. Storms and satellite totals are globally visible.
+
+Combat resolves simultaneous volleys: nearest visible enemy in range, stable ID tie-break.
+Fire rates are shots per game-hour; firing costs each unit's `shot_kwh`. Pioneers are unarmed.
+Returning units prioritise recharging. Manual movement overrides automatic return until docking.
+Turrets fire independently of energy availability. Dead entities are removed with their charging
+requests. The last settlement owner wins when at least two players started; simultaneous total
+destruction draws. Lifetime satellite income of 25,000 credits wins economically, including income
+from destroyed colonies and excluding duels. Gameplay freezes at the result; the duel can continue.

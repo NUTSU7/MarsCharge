@@ -1,9 +1,12 @@
-"""build_view is the only path from game state to a client. Part 1 shows everything."""
+"""Build the viewer-specific snapshot from the authoritative room."""
+from collections import Counter
+
 from app import config
 from app.energy.forecast import solar_now
 from app.game import clock
 from app.game.room import GameRoom
 from app.game.settlement import Settlement
+from app.game.visibility import HEIGHT, WIDTH, Vision
 
 
 def static_config() -> dict:
@@ -12,11 +15,14 @@ def static_config() -> dict:
         "mars_radius_km": config.MARS_RADIUS_KM,
         "sol_seconds": config.SOL_SECONDS,
         "hour_seconds": config.HOUR_SECONDS,
-        "costs": {"charger": config.CHARGER_UPGRADE_COST},
+        "costs": {"charger": config.CHARGER_UPGRADE_COST, "turret": config.TURRET_COST},
         "upgrades": {"panel_kw": config.PANEL_PEAK_KW, "battery_kwh": config.BATTERY_UPGRADE_KWH,
                      "charger_kw": config.CHARGER_UPGRADE_KW},
         "limits": {"panels": config.MAX_PANELS, "satellites": config.MAX_SATELLITES,
-                   "charger_upgrades": config.MAX_CHARGER_UPGRADES},
+                   "charger_upgrades": config.MAX_CHARGER_UPGRADES, "turrets": config.MAX_TURRETS,
+                   "players": config.MAX_PLAYERS, "player_name": config.PLAYER_NAME_MAX_LENGTH},
+        "min_landing_spacing_km": config.MIN_LANDING_SPACING_KM,
+        "victory_lifetime_credits": config.VICTORY_LIFETIME_CREDITS,
         "unit_types": config.UNIT_TYPES,
         "duel_sols": config.DUEL_SOLS,
         "duel_speed": config.DUEL_SPEED,
@@ -28,6 +34,7 @@ def _settlement(s: Settlement, own: bool) -> dict:
     t_h = r.t_h
     data = {
         "id": s.id, "owner": s.owner, "lat": s.lat, "lon": s.lon, "duel": s.duel,
+        "hp": round(s.hp, 2), "max_hp": config.SETTLEMENT_HP, "turrets": len(s.turret_ready_h),
         "controller": s.controller, "panels": e.panels, "satellites": e.satellites,
         "next_panel_cost": s.next_panel_cost, "launch_energy_kwh": s.launch_energy_kwh,
         "fuel_available": e.fuel_available,
@@ -55,6 +62,13 @@ def _settlement(s: Settlement, own: bool) -> dict:
 
 
 def build_view(room: GameRoom, player_id: str) -> dict:
+    me = room.players[player_id]
+    eliminated = player_id in room.participants and not any(
+        s.owner == player_id and not s.duel for s in room.settlements.values())
+    vision = Vision.for_players(room)[player_id]
+    visible_sites = me.exploration.observe(room, player_id, vision)
+    if eliminated:
+        visible_sites = set(room.settlements)
     slat, slon = clock.subsolar_point(room.t)
     t_h = room.t_h
     storms = [(s, t_h, False) for s in room.storms.storms]
@@ -86,19 +100,35 @@ def build_view(room: GameRoom, player_id: str) -> dict:
         "hp": u.hp, "max_hp": u.max_hp,
         "battery_kwh": round(u.battery_kwh, 2), "battery_max_kwh": u.battery_max_kwh,
         "vision_km": u.vision_km, "damage": u.damage, "range_km": u.range_km,
-        "fire_rate": u.fire_rate, "moving": u.moving, "docked_at": u.docked_at,
-        "target": list(u.target) if u.target else None,
-    } for u in room.units.values()]
-    me = room.players[player_id]
+        "fire_rate": u.fire_rate, "moving": u.moving,
+        "docked_at": u.docked_at if u.owner == player_id else None,
+        "target": list(u.target) if u.owner == player_id and u.target else None,
+        "returning": u.owner == player_id and u.recharge_target is not None,
+    } for u in room.units.values() if eliminated or u.owner == player_id or vision.sees(u.lat, u.lon)]
+    # Global orbit tracks carry only owner totals. Their geometry is independent of ground sites.
+    orbits: Counter[tuple[str, str | None]] = Counter()
+    for site in room.settlements.values():
+        orbits[site.owner, site.duel] += site.energy.satellites
     return {
         "type": "snapshot",
         "t": round(room.t, 2),
         "subsolar_lat": slat,
         "subsolar_lon": round(slon, 3),
-        "you": {"id": me.id, "name": me.name, "color": me.color, "credits": round(me.credits, 2)},
-        "players": [{"id": p.id, "name": p.name, "color": p.color} for p in room.players.values()],
-        "settlements": [_settlement(s, s.owner == player_id) for s in room.settlements.values()],
+        "you": {"id": me.id, "name": me.name, "color": me.color, "credits": round(me.credits, 2),
+                "lifetime_credits": round(me.lifetime_credits, 2), "named": me.named,
+                "landing": me.landing, "eliminated": eliminated},
+        "players": [{"id": p.id, "name": p.name, "color": p.color, "connected": p.connected,
+                     "ready": p.landing is not None} for p in room.players.values() if p.named],
+        "lobby": {"host_id": room.host_id, "started": bool(room.participants), "round_id": room.round_id},
+        "settlements": [_settlement(s, s.owner == player_id) for s in room.settlements.values()
+                        if s.id in visible_sites],
+        "ghosts": [] if eliminated else [g for sid, g in me.exploration.ghosts.items() if sid not in visible_sites],
+        "fog": {"width": WIDTH, "height": HEIGHT,
+                "cells": "2" * (WIDTH * HEIGHT) if eliminated else vision.mark_cells(me.exploration.cells)},
+        "orbits": [{"owner": owner, "duel": kind, "satellites": count}
+                   for (owner, kind), count in orbits.items() if count],
         "units": units,
         "storms": storm_views,
         "duel": duel,
+        "result": room.result,
     }

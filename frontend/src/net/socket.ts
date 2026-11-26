@@ -19,6 +19,7 @@ const FINAL_CLOSES: Record<number, string> = {
   4000: "Invalid player id",
   4001: "The room is full",
   4002: "This player connected from another tab",
+  4003: "Match already started. Reconnect using your original player id.",
 };
 
 export interface Connection {

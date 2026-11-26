@@ -20,15 +20,18 @@ class Unit:
     kwh_per_km: float
     charge_kw: float
     vision_km: float
-    # Combat, filled in by Part 2.
     damage: float | None = None
     range_km: float | None = None
     fire_rate: float | None = None
+    shot_kwh: float = 0.0
+    next_shot_h: float = 0.0
     # Movement order: great circle from origin to target.
     origin: tuple[float, float] | None = None
     target: tuple[float, float] | None = None
     travelled_km: float = 0.0
     docked_at: str | None = None
+    auto_recharge_override: bool = False
+    recharge_target: str | None = None
 
     @classmethod
     def create(cls, unit_id: str, owner: str, unit_type: str, lat: float, lon: float) -> "Unit":
@@ -39,6 +42,8 @@ class Unit:
             battery_kwh=spec["battery"], battery_max_kwh=spec["battery"],
             speed_kmh=spec["speed"], kwh_per_km=spec["battery"] / spec["range_km_full"],
             charge_kw=spec["charge_kw"], vision_km=spec["vision_km"],
+            damage=spec.get("damage"), range_km=spec.get("range_km"),
+            fire_rate=spec.get("fire_rate"), shot_kwh=spec.get("shot_kwh", 0.0),
         )
 
     @property
@@ -48,6 +53,10 @@ class Unit:
     @property
     def depleted(self) -> bool:
         return self.battery_kwh <= 1e-6
+
+    @property
+    def low_battery(self) -> bool:
+        return self.battery_kwh <= self.battery_max_kwh * config.AUTO_RECHARGE_FRACTION
 
     def order_move(self, lat: float, lon: float) -> None:
         if self.depleted:
