@@ -1,0 +1,164 @@
+"""Command validation and dispatch. A new command is one function with @command("name")."""
+from collections.abc import Callable
+from math import isfinite
+from typing import TYPE_CHECKING
+
+from app import config
+from app.game import geo
+
+if TYPE_CHECKING:
+    from app.game.room import GameRoom, Player
+
+Handler = Callable[["GameRoom", "Player", dict], None]
+HANDLERS: dict[str, Handler] = {}
+
+
+class CommandError(Exception):
+    pass
+
+
+def command(name: str) -> Callable[[Handler], Handler]:
+    def register(handler: Handler) -> Handler:
+        HANDLERS[name] = handler
+        return handler
+    return register
+
+
+def dispatch(room: "GameRoom", player: "Player", message: dict) -> None:
+    handler = HANDLERS.get(str(message.get("type")))
+    if handler is None:
+        raise CommandError(f"unknown command: {message.get('type')!r}")
+    handler(room, player, message)
+
+
+# --- argument helpers ---------------------------------------------------------
+
+def _number(msg: dict, key: str, low: float, high: float) -> float:
+    value = msg.get(key)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value) \
+            or not low <= value <= high:
+        raise CommandError(f"{key} must be a number in [{low}, {high}]")
+    return float(value)
+
+
+def _own_settlement(room: "GameRoom", player: "Player", msg: dict):
+    settlement = room.settlements.get(str(msg.get("settlement_id")))
+    if settlement is None or settlement.owner != player.id:
+        raise CommandError("no such settlement of yours")
+    if settlement.duel:
+        raise CommandError("duel settlements are locked so both stay identical")
+    return settlement
+
+
+def _pay(player: "Player", cost: float) -> None:
+    if player.credits < cost:
+        raise CommandError(f"not enough credits ({cost:.0f} needed)")
+    player.credits -= cost
+
+
+# --- commands -----------------------------------------------------------------
+
+@command("found_first_settlement")
+def found_first_settlement(room, player, msg):
+    lat, lon = _number(msg, "lat", -90, 90), _number(msg, "lon", -180, 180)
+    if any(s.owner == player.id and not s.duel for s in room.settlements.values()):
+        raise CommandError("you already have a settlement")
+    if any(geo.haversine(lat, lon, s.lat, s.lon) < config.MIN_SETTLEMENT_SPACING_KM
+           for s in room.settlements.values() if not s.duel):
+        raise CommandError("too close to another settlement")
+    room.found_settlement(player, lat, lon)
+
+
+@command("build_panel")
+def build_panel(room, player, msg):
+    s = _own_settlement(room, player, msg)
+    if s.energy.panels >= config.MAX_PANELS:
+        raise CommandError("panel limit reached")
+    _pay(player, s.next_panel_cost)
+    s.add_panel()
+
+
+@command("upgrade_battery")
+def upgrade_battery(room, player, msg):
+    s = _own_settlement(room, player, msg)
+    if s.next_battery_cost is None:
+        raise CommandError("battery is fully upgraded")
+    _pay(player, s.next_battery_cost)
+    s.upgrade_battery()
+
+
+@command("upgrade_charger")
+def upgrade_charger(room, player, msg):
+    s = _own_settlement(room, player, msg)
+    if s.charger_upgrades >= config.MAX_CHARGER_UPGRADES:
+        raise CommandError("charger is fully upgraded")
+    _pay(player, config.CHARGER_UPGRADE_COST)
+    s.upgrade_charger()
+
+
+@command("launch_satellite")
+def launch_satellite(room, player, msg):
+    s = _own_settlement(room, player, msg)
+    if s.energy.satellites >= config.MAX_SATELLITES:
+        raise CommandError("satellite limit reached")
+    need = s.launch_energy_kwh
+    if s.energy.soc_kwh < need:
+        raise CommandError(f"launch needs {need:.0f} kWh in the battery")
+    s.launch_satellite()
+
+
+@command("set_controller")
+def set_controller(room, player, msg):
+    s = _own_settlement(room, player, msg)
+    name = msg.get("controller")
+    if name not in ("naive", "optimized"):
+        raise CommandError("controller must be 'naive' or 'optimized'")
+    s.runner.set_controller(name)
+
+
+@command("spawn_unit")
+def spawn_unit(room, player, msg):
+    s = _own_settlement(room, player, msg)
+    unit_type = msg.get("unit_type")
+    if not isinstance(unit_type, str) or unit_type not in config.UNIT_TYPES:
+        raise CommandError("unknown unit type")
+    if sum(u.owner == player.id for u in room.units.values()) >= config.MAX_UNITS_PER_PLAYER:
+        raise CommandError("unit limit reached")
+    _pay(player, config.UNIT_TYPES[unit_type]["cost"])
+    room.spawn_unit(s, unit_type)
+
+
+@command("move_units")
+def move_units(room, player, msg):
+    lat, lon = _number(msg, "lat", -90, 90), _number(msg, "lon", -180, 180)
+    ids = msg.get("unit_ids")
+    if not isinstance(ids, list) or len(ids) > config.MAX_UNITS_PER_PLAYER:
+        raise CommandError("unit_ids must be a list")
+    units = [room.units.get(str(i)) for i in dict.fromkeys(map(str, ids))]
+    units = [u for u in units if u is not None and u.owner == player.id]
+    if not units:
+        raise CommandError("no units of yours selected")
+    if all(u.depleted for u in units):
+        raise CommandError("selected units have empty batteries")
+    for index, unit in enumerate(units):
+        # Spread a group around the clicked point so markers don't stack.
+        ring = (index + 5) // 6
+        target = geo.destination(lat, lon, index * 60.0 + ring * 15.0, ring * 35.0)
+        if not unit.depleted:
+            room.release_unit(unit)
+            unit.order_move(*target)
+
+
+@command("start_duel")
+def start_duel(room, player, msg):
+    seed = msg.get("seed", config.DUEL_SEED)
+    if isinstance(seed, bool) or not isinstance(seed, int) or not 0 <= seed < 2**31:
+        raise CommandError("seed must be a non-negative integer")
+    room.start_duel(player, seed)
+
+
+@command("stop_duel")
+def stop_duel(room, player, msg):
+    if room.duel is None or room.duel.owner != player.id:
+        raise CommandError("you have no duel running")
+    room.stop_duel()
