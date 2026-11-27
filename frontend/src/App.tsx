@@ -157,7 +157,7 @@ export default function App() {
       <div className="globe" ref={host} />
       {snap && config && (
         <>
-          <TopBar snap={snap} config={config} audioSettings={audioSettings} onAudioChange={setAudioSettings} onRestart={restart} onStartDuel={(seed) => send({ type: "start_duel", seed })} onShowSun={() => {
+          <TopBar snap={snap} config={config} onGameSpeed={(speed) => send({ type: "set_game_speed", speed })} audioSettings={audioSettings} onAudioChange={setAudioSettings} onRestart={restart} onStartDuel={(seed) => send({ type: "start_duel", seed })} onShowSun={() => {
             setSelectedSettlement(null); setSelectedUnits(new Set()); globe.current?.focusSun();
           }} />
           <DuelPanel snap={snap} onSelect={setSelectedSettlement} onStop={() => send({ type: "stop_duel" })} />

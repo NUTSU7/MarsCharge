@@ -1,5 +1,25 @@
 # Handoff: Part 1 → Part 2
 
+## Host-controlled simulation speed (2026-11-27)
+
+The top bar now has a host-only 0.25×–4× Game speed slider, in 0.25 increments, available in
+lobby and active matches. All viewers receive the selected speed, with editing disabled for
+non-hosts. `set_game_speed` is server-validated and restart restores 1×. New config constants
+define its bounds/default; welcome and snapshot schemas expose them/current speed.
+
+GameRoom tracks wall ticks separately from simulation ticks. Each wall tick adds the speed
+to a fractional budget and runs fixed 0.1-second simulation steps, preserving combat cooldowns,
+movement, docking, charge deadlines, energy dispatch, storms and solar time at every multiplier.
+Duel keeps its configured relative multiplier. Client animations scale their time too. Audio
+playback and network rates remain real-time; sound-history TTL explicitly uses wall time.
+TopBar measures its wrapped height so extra controls cannot overlap base cards or HUD panels.
+
+Validation: 54 server tests pass, including equal-state comparisons at 0.25×/2×/4×, shared speed,
+host handoff/permissions, invalid values, no time jumps, restart and audio wall-time retention.
+Production frontend and Docker builds pass. Two browser tabs confirmed a host change to 3×
+appears on the disabled guest slider; no console warnings/errors occurred. Test tabs were closed
+without resetting the user's room.
+
 ## Sound effects and base-card update (2026-11-27)
 
 All 16 audio files supplied in the user's sounds folder are copied into `frontend/public/sounds/`

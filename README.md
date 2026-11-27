@@ -21,6 +21,12 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 
 - Enter a commander name, then click the planet to choose a landing site. The host starts
   the room once every connected commander has chosen a site (650 km separation).
+- The host's **Game speed** slider (0.25×–4×, in 0.25× steps) changes the shared simulation in
+  the lobby or during play: unit movement and combat, charging, generation, credits, storms,
+  and the sol cycle all use the same clock. Other players see the current speed with a disabled
+  slider. At 4×, a sol lasts 60 real seconds; at 0.25×, 960 seconds. Restart restores 1×.
+  Audio and networking stay at normal speed. Controller Duel keeps its 8× multiplier relative
+  to the room's selected game speed.
 - Up to four players share the room. Use another browser/incognito window for another player,
   or separate `?player=alpha` and `?player=beta` URLs. Reopen the same URL to reconnect.
 - Your settlements and units reveal terrain. Explored terrain dims outside current sight;

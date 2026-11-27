@@ -6,6 +6,10 @@ HOURS_PER_SOL = 24
 SOL_SECONDS = HOUR_SECONDS * HOURS_PER_SOL
 TICK_HZ = 10
 BROADCAST_HZ = 5
+GAME_SPEED_MIN = 0.25
+GAME_SPEED_MAX = 4.0
+GAME_SPEED_STEP = 0.25
+GAME_SPEED_DEFAULT = 1.0
 SUBSOLAR_LAT = 0.0                 # equinox: keeps the duel sites symmetric
 SUBSOLAR_LON_START = 0.0           # subsolar longitude at t = 0
 

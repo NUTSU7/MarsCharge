@@ -46,6 +46,9 @@ class Duel:
 class GameRoom:
     def __init__(self, storm_seed: int | None = config.STORM_SEED):
         self.ticks = 0
+        self.simulation_ticks = 0.0
+        self.simulation_budget = 0.0
+        self.game_speed = config.GAME_SPEED_DEFAULT
         self.round_id = 0
         self.storm_seed = storm_seed
         self.players: dict[str, Player] = {}
@@ -72,7 +75,7 @@ class GameRoom:
         for pid in audience:
             self.player_sound_cursors[pid] = self.player_sound_cursors.get(pid, 0) + 1
             cursors[pid] = self.player_sound_cursors[pid]
-        self.sound_events.append({"id": self.sound_cursor, "t": self.t,
+        self.sound_events.append({"id": self.sound_cursor, "t": self.t, "wall_t": self.wall_t,
                                   "sound": sound, "audience": audience, "cursors": cursors})
 
     def _notify_loss(self, player_id: str) -> None:
@@ -82,6 +85,10 @@ class GameRoom:
 
     @property
     def t(self) -> float:
+        return self.simulation_ticks / config.TICK_HZ
+
+    @property
+    def wall_t(self) -> float:
         return self.ticks / config.TICK_HZ
 
     @property
@@ -170,6 +177,9 @@ class GameRoom:
         self.errors.clear()
         self.ticks = 0
         self.round_id += 1
+        self.simulation_ticks = 0.0
+        self.simulation_budget = 0.0
+        self.game_speed = config.GAME_SPEED_DEFAULT
         self.storms = StormSystem(seed=self.storm_seed)
         for p in self.players.values():
             p.credits = config.START_CREDITS
@@ -303,7 +313,14 @@ class GameRoom:
     def tick(self) -> None:
         self._apply_commands()
         self.ticks += 1
-        dt_h = clock.hours(1.0 / config.TICK_HZ)
+        # Keep physics steps bounded at their original size even at accelerated speed.
+        self.simulation_budget += self.game_speed
+        while self.simulation_budget >= 1.0:
+            self.simulation_budget -= 1.0
+            self.simulation_ticks += 1
+            self._step(clock.hours(1.0 / config.TICK_HZ))
+
+    def _step(self, dt_h: float) -> None:
         self.storms.update(self.t_h)
         if self.participants and not self.result:
             for unit in self.units.values():

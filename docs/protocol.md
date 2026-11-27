@@ -35,6 +35,7 @@ JSON objects with a `type`. Commands are queued and applied at the next 10 Hz ti
 | `found_first_settlement` | `lat`, `lon` | Lobby landing selection; requires a name, at least 650 km from other connected players' choices. May be changed until Start. |
 | `start_match` | none | First connected named player is host. Every connected named player must have a valid landing. Creates their starter settlements atomically; freezes participant IDs. |
 | `restart_match` | none | Current host only; allowed during play or after game over. Returns everyone to the lobby, preserving player IDs/names/colours/connections while resetting game state, landing choices, credits, metrics, fog and duel. Pending commands from the previous match are discarded. |
+| `set_game_speed` | `speed` | Current host only, in lobby or during play; 0.25–4.0 in 0.25 increments. Rejects booleans, non-finite values and updates after game over. Shared by all players, reset to 1× on restart. |
 | `found_settlement` | `unit_id` | Own stationary Pioneer, at least 150 km from every non-duel settlement. Consumes Pioneer. Colony: 1 panel, 50 kWh capacity at 80%, 25 kW charger, no generator/satellite. |
 | `build_turret` | `settlement_id` | 250 credits, max 3 per settlement, no power draw. |
 | `build_panel` | `settlement_id` | `next_panel_cost` credits (120 × 1.05 per extra panel), max 40 panels. |
@@ -54,7 +55,8 @@ The duel commands remain available before, during, and after a match.
 ## Snapshot
 
 ```text
-t                       game time, real seconds since the room started
+t                       simulation seconds since round reset; advances at game_speed per real second
+game_speed              shared multiplier, 0.25..4.0
 subsolar_lat, subsolar_lon
 you                     {id, name, color, credits, lifetime_credits, named, landing: [lat,lon]|null, eliminated: bool}
                         at or below 0 credits the generators stop; lifetime_credits never decreases
@@ -107,7 +109,12 @@ duel                    null | {owner, seed, sols, speed, elapsed_h, finished,
 ```
 
 Angles are degrees (longitude -180..180, east positive), distances km, energy kWh, power kW.
-One game-hour is 10 s and one sol is 24 game-hours.
+At 1×, one game-hour is 10 real seconds and one sol is 24 game-hours. At speed S, real duration
+is divided by S. The welcome config includes `game_speed{min,max,step,default}`. All physics uses
+fixed 0.1 simulation-second steps with a fractional step budget for slow/fractional speeds, while
+server ticks and broadcasts remain 10/5 Hz in wall time. Changing speed does not jump the clock.
+Client movement animations, orbit dots and decorative planet rotation use the shared speed.
+Sound-history expiry uses wall time, so accelerated simulation cannot drop fresh audio events.
 
 Sound events are generated only after successful actions or actual combat. Economy sounds go
 only to the owner; combat sounds go to owners, current observers and eliminated spectators, using

@@ -15,6 +15,8 @@ def static_config() -> dict:
         "mars_radius_km": config.MARS_RADIUS_KM,
         "sol_seconds": config.SOL_SECONDS,
         "hour_seconds": config.HOUR_SECONDS,
+        "game_speed": {"min": config.GAME_SPEED_MIN, "max": config.GAME_SPEED_MAX,
+                       "step": config.GAME_SPEED_STEP, "default": config.GAME_SPEED_DEFAULT},
         "costs": {"charger": config.CHARGER_UPGRADE_COST, "turret": config.TURRET_COST},
         "upgrades": {"panel_kw": config.PANEL_PEAK_KW, "battery_kwh": config.BATTERY_UPGRADE_KWH,
                      "charger_kw": config.CHARGER_UPGRADE_KW},
@@ -112,6 +114,7 @@ def build_view(room: GameRoom, player_id: str) -> dict:
     return {
         "type": "snapshot",
         "t": round(room.t, 2),
+        "game_speed": room.game_speed,
         "subsolar_lat": slat,
         "subsolar_lon": round(slon, 3),
         "you": {"id": me.id, "name": me.name, "color": me.color, "credits": round(me.credits, 2),
@@ -134,5 +137,5 @@ def build_view(room: GameRoom, player_id: str) -> dict:
         "sound_cursor": room.player_sound_cursors.get(player_id, 0),
         "sound_events": [{"id": e["cursors"][player_id], "sound": e["sound"], "t": e["t"]}
                          for e in room.sound_events if player_id in e["audience"]
-                         and room.t - e["t"] <= 2.0],
+                         and room.wall_t - e["wall_t"] <= 2.0],
     }

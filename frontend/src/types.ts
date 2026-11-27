@@ -6,6 +6,7 @@ export interface GameConfig {
   mars_radius_km: number;
   sol_seconds: number;
   hour_seconds: number;
+  game_speed: { min: number; max: number; step: number; default: number };
   costs: { charger: number; turret: number };
   upgrades: { panel_kw: number; battery_kwh: number; charger_kw: number };
   limits: { panels: number; satellites: number; charger_upgrades: number; turrets: number; players: number; player_name: number };
@@ -137,6 +138,7 @@ export interface Duel {
 export interface Snapshot {
   type: "snapshot";
   t: number;
+  game_speed: number;
   subsolar_lat: number;
   subsolar_lon: number;
   you: Omit<Player, "connected" | "ready"> & { credits: number; lifetime_credits: number; named: boolean; landing: [number, number] | null; eliminated: boolean };
@@ -160,6 +162,7 @@ export type ServerMessage =
   | { type: "error"; message: string };
 
 export type Command =
+  | { type: "set_game_speed"; speed: number }
   | { type: "restart_match" }
   | { type: "join_lobby"; name: string }
   | { type: "start_match" }

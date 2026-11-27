@@ -81,6 +81,7 @@ export class Globe {
   private fog = new THREE.DataTexture(new Uint8Array(180 * 90), 180, 90, THREE.RedFormat);
   private fogCells = "";
   private clock = new THREE.Clock();
+  private animationTime = 0;
   private cleanup: (() => void)[] = [];
 
   constructor(private host: HTMLElement, private events: () => GlobeEvents) {
@@ -176,7 +177,8 @@ export class Globe {
 
   private frame() {
     const delta = this.clock.getDelta();
-    const time = this.clock.elapsedTime;
+    const simulationDelta = delta * (this.snapshot?.game_speed ?? 1);
+    this.animationTime += simulationDelta;
     const blend = 1 - Math.exp(-delta * 10);
     this.sun.lerp(this.sunGoal, blend).normalize();
     this.sunLight.position.copy(this.sun).multiplyScalar(5);
@@ -185,9 +187,9 @@ export class Globe {
     // Rotate more slowly when zoomed in.
     this.controls.rotateSpeed = Math.min(1, (this.camera.position.length() - 1) * 0.5);
     this.controls.update();
-    this.markers.animate(time, blend, delta);
-    this.skyPlanets.animate(delta);
-    this.storms.animate(time, this.sun);
+    this.markers.animate(this.animationTime, blend, simulationDelta);
+    this.skyPlanets.animate(simulationDelta);
+    this.storms.animate(this.animationTime, this.sun);
     this.renderer.render(this.scene, this.camera);
   }
 

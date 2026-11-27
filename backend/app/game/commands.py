@@ -32,7 +32,7 @@ def dispatch(room: "GameRoom", player: "Player", message: dict) -> None:
     if kind in ("join_lobby", "found_first_settlement", "start_match"):
         if room.participants:
             raise CommandError("the match has already started")
-    elif kind not in ("start_duel", "stop_duel", "restart_match"):
+    elif kind not in ("start_duel", "stop_duel", "restart_match", "set_game_speed"):
         if room.result:
             raise CommandError("the match has ended")
         if player.id not in room.participants:
@@ -66,6 +66,18 @@ def _pay(player: "Player", cost: float) -> None:
 
 
 # --- commands -----------------------------------------------------------------
+
+@command("set_game_speed")
+def set_game_speed(room, player, msg):
+    if player.id != room.host_id:
+        raise CommandError("only the host can change game speed")
+    if room.result:
+        raise CommandError("the match has ended")
+    speed = _number(msg, "speed", config.GAME_SPEED_MIN, config.GAME_SPEED_MAX)
+    if abs(speed / config.GAME_SPEED_STEP - round(speed / config.GAME_SPEED_STEP)) > 1e-9:
+        raise CommandError(f"speed must use increments of {config.GAME_SPEED_STEP:g}")
+    room.game_speed = speed
+
 
 @command("restart_match")
 def restart_match(room, player, msg):
