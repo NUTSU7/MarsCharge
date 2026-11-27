@@ -131,4 +131,8 @@ def build_view(room: GameRoom, player_id: str) -> dict:
         "storms": storm_views,
         "duel": duel,
         "result": room.result,
+        "sound_cursor": room.player_sound_cursors.get(player_id, 0),
+        "sound_events": [{"id": e["cursors"][player_id], "sound": e["sound"], "t": e["t"]}
+                         for e in room.sound_events if player_id in e["audience"]
+                         and room.t - e["t"] <= 2.0],
     }

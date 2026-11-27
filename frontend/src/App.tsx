@@ -9,12 +9,15 @@ import UnitPanel from "./ui/UnitPanel";
 import Lobby from "./ui/Lobby";
 import GameOver from "./ui/GameOver";
 import BasePanel from "./ui/BasePanel";
+import { GameAudio, readAudioSettings, saveAudioSettings } from "./audio/audio";
 
 export default function App() {
   const [config, setConfig] = useState<GameConfig | null>(null);
   const [snap, setSnap] = useState<Snapshot | null>(null);
   const [status, setStatus] = useState<string | null>("Connecting…");
   const [error, setError] = useState<string | null>(null);
+  const [audioSettings, setAudioSettings] = useState(readAudioSettings);
+  const audio = useRef<GameAudio | null>(null);
   const [selectedUnits, setSelectedUnits] = useState<Set<string>>(new Set());
   const [selectedSettlement, setSelectedSettlement] = useState<string | null>(null);
 
@@ -69,21 +72,36 @@ export default function App() {
   };
 
   useEffect(() => {
+    audio.current = new GameAudio(audioSettings);
+    const unlock = () => { void audio.current?.unlock(); };
+    const onVisibility = () => { if (document.hidden) audio.current?.stop(); };
+    window.addEventListener("pointerdown", unlock);
+    window.addEventListener("keydown", unlock);
+    document.addEventListener("visibilitychange", onVisibility);
     globe.current = new Globe(host.current!, () => events.current);
     connection.current = connect(
       playerId(),
       (message) => {
-        if (message.type === "welcome") setConfig(message.config);
+        if (message.type === "welcome") { audio.current?.reconnect(); setConfig(message.config); }
         else if (message.type === "error") setError(message.message);
-        else setSnap(message);
+        else { audio.current?.observe(message); setSnap(message); }
       },
       setStatus,
     );
     return () => {
       connection.current?.close();
       globe.current?.dispose();
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+      document.removeEventListener("visibilitychange", onVisibility);
+      audio.current?.dispose();
     };
   }, []);
+
+  useEffect(() => {
+    audio.current?.setVolumes(audioSettings);
+    saveAudioSettings(audioSettings);
+  }, [audioSettings]);
 
   useEffect(() => {
     if (!error) return;
@@ -139,11 +157,11 @@ export default function App() {
       <div className="globe" ref={host} />
       {snap && config && (
         <>
-          <TopBar snap={snap} config={config} onRestart={restart} onStartDuel={(seed) => send({ type: "start_duel", seed })} onShowSun={() => {
+          <TopBar snap={snap} config={config} audioSettings={audioSettings} onAudioChange={setAudioSettings} onRestart={restart} onStartDuel={(seed) => send({ type: "start_duel", seed })} onShowSun={() => {
             setSelectedSettlement(null); setSelectedUnits(new Set()); globe.current?.focusSun();
           }} />
           <DuelPanel snap={snap} onSelect={setSelectedSettlement} onStop={() => send({ type: "stop_duel" })} />
-          <BasePanel bases={snap.settlements.filter((s) => s.owner === snap.you.id && !s.duel)} credits={snap.you.credits}
+          <BasePanel bases={snap.settlements.filter((s) => s.owner === snap.you.id && !s.duel)}
             selected={selectedSettlement} onSelect={selectBase} />
           {!snap.lobby.started && <Lobby snap={snap} config={config} send={send} />}
           {settlement && !snap.result && (

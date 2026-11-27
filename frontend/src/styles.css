@@ -19,6 +19,11 @@ h3 { font-size: 12px; margin: 10px 0 4px; color: #9aa3b5; }
 .stat b { font-variant-numeric: tabular-nums; }
 .duel-start { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 .duel-start input { width: 64px; margin-left: 4px; background: #0008; color: inherit; border: 1px solid #ffffff2a; border-radius: 4px; padding: 3px; }
+.audio-settings { position: relative; }
+.audio-panel { position: absolute; top: 36px; right: 0; width: 240px; padding: 14px; z-index: 20; background: #11141cf5; }
+.audio-panel label { display: block; margin: 12px 0; }
+.audio-panel output { float: right; color: #ffb066; }
+.audio-panel input[type="range"] { display: block; width: 100%; margin: 8px 0 0; padding: 0; accent-color: #ffb066; }
 
 .settlement { position: absolute; top: 72px; right: 8px; width: 330px; max-height: calc(100% - 200px); overflow: auto; padding: 10px 12px; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0 0 8px; }

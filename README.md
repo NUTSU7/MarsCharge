@@ -21,7 +21,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 
 - Enter a commander name, then click the planet to choose a landing site. The host starts
   the room once every connected commander has chosen a site (650 km separation).
-- Up to five players share the room. Use another browser/incognito window for another player,
+- Up to four players share the room. Use another browser/incognito window for another player,
   or separate `?player=alpha` and `?player=beta` URLs. Reopen the same URL to reconnect.
 - Your settlements and units reveal terrain. Explored terrain dims outside current sight;
   enemy settlements remain as grey last-seen markers. Storms and orbiting satellites are public.
@@ -43,8 +43,8 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
   host presses Start. If the host disconnects, the next connected commander becomes host.
 - Eliminated players see the whole map as spectators. Active players retain fog of war.
 - Units move at 3× the original speed; each powered satellite earns 27 credits per game-hour.
-- Your bases appear as selectable cards at the upper left, showing battery, load, HP, shared
-  credits and individual income. Click a card to focus the base and open its build panel.
+- Your bases appear as selectable cards at the upper left, showing battery, load, HP,
+  satellite/panel counts and individual income. Click a card to focus the base and open its build panel.
   Keys **1–9** select bases in card order; shortcuts are ignored while typing in inputs.
 - Unit batteries and full-charge driving ranges are 2.5× larger. Pioneer speed is now
   720 km per game-hour (another 2× increase); other units retain their previous speeds.
@@ -56,6 +56,15 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
 
 ## Test and benchmark
 
+Audio controls are under **Sound settings** in the top bar: separate sound-effects and music
+sliders are saved locally. Music is not included yet. Audio starts after the first click or keypress;
+0% mutes effects immediately. Background tabs stay silent and reconnects do not replay old events.
+The 16 supplied audio files are copied into `frontend/public/sounds/` and included in Docker.
+`satellite_launch.wav` plays at one-third gain; `win_game.mp3` starts at 3 seconds through the end.
+Effects follow successful builds, purchases, launches, visible combat, destruction and results.
+
+Frontend audio tests (Node 22+): `cd frontend && npm test`.
+
 ```bash
 docker compose exec backend pytest -q
 ```
@@ -63,6 +72,27 @@ docker compose exec backend pytest -q
 ```bash
 docker compose exec backend python scripts/benchmark.py --sols 5 --seed 42
 ```
+
+## 3D models
+
+The GLTF assets supplied by the project owner are stored in `frontend/public/models/`, with
+embedded buffers and textures, and are included in the Docker frontend build. Downloads is not
+needed to run or clone the project. Original filenames are preserved; no license file was
+included with the supplied assets.
+
+| Game entity | Asset |
+|---|---|
+| Pioneer | `Rover_1.gltf` |
+| Infantry | `Astronaut_<character>.gltf` |
+| Tank | `Mech_<character>.gltf` |
+| Drone | `Spaceship_<character>.gltf` |
+| Settlement / colony / duel site | `Base_Large.gltf` |
+| Decorative distant planets | `Planet_1`, `3`, `4`, `5`, `6`, `7`, `10` |
+
+Blue uses FinnTheFrog, green BarbaraTheBee, yellow FernandoTheFlamingo, and purple
+RaeTheRedPanda. Team-coloured ground rings identify ownership. Characters and mechs switch
+between idle and run clips; instances have independent skeletons and animation playback.
+The distant planets are scenery; Mars remains the playable map. Zoom out or orbit to see them.
 
 ## Mars texture
 

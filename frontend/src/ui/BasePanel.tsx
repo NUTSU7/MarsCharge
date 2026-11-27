@@ -1,7 +1,7 @@
 import type { Settlement } from "../types";
 
-export default function BasePanel({ bases, credits, selected, onSelect }: {
-  bases: Settlement[]; credits: number; selected: string | null; onSelect(base: Settlement): void;
+export default function BasePanel({ bases, selected, onSelect }: {
+  bases: Settlement[]; selected: string | null; onSelect(base: Settlement): void;
 }) {
   if (!bases.length) return null;
   return <nav className="bases panel" aria-label="Your bases">
@@ -13,7 +13,7 @@ export default function BasePanel({ bases, credits, selected, onSelect }: {
       <span>Consumption {base.flows.load_kw.toFixed(1)} kW</span>
       <span>HP {base.hp.toFixed(0)} / {base.max_hp}</span>
       <div className="bar"><div style={{ width: `${100 * base.hp / base.max_hp}%`, background: "#6fe39a" }} /></div>
-      <span title="Credits are shared by all your bases">Credits {credits.toFixed(0)} · shared</span>
+      <span>Satellites {base.satellites} · Solar panels {base.panels}</span>
       <span>Income +{base.flows.income_per_h.toFixed(1)} cr/h</span>
     </button>)}
   </nav>;

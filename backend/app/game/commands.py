@@ -121,6 +121,7 @@ def build_turret(room, player, msg):
         raise CommandError("turret limit reached")
     _pay(player, config.TURRET_COST)
     s.turret_ready_h.append(room.t_h)
+    room.emit_sound("upgrade_base", [player.id])
 
 
 @command("build_panel")
@@ -130,6 +131,7 @@ def build_panel(room, player, msg):
         raise CommandError("panel limit reached")
     _pay(player, s.next_panel_cost)
     s.add_panel()
+    room.emit_sound("upgrade_base", [player.id])
 
 
 @command("upgrade_battery")
@@ -139,6 +141,7 @@ def upgrade_battery(room, player, msg):
         raise CommandError("battery is fully upgraded")
     _pay(player, s.next_battery_cost)
     s.upgrade_battery()
+    room.emit_sound("upgrade_base", [player.id])
 
 
 @command("upgrade_charger")
@@ -148,6 +151,7 @@ def upgrade_charger(room, player, msg):
         raise CommandError("charger is fully upgraded")
     _pay(player, config.CHARGER_UPGRADE_COST)
     s.upgrade_charger()
+    room.emit_sound("upgrade_base", [player.id])
 
 
 @command("launch_satellite")
@@ -159,6 +163,7 @@ def launch_satellite(room, player, msg):
     if s.energy.soc_kwh < need:
         raise CommandError(f"launch needs {need:.0f} kWh in the battery")
     s.launch_satellite()
+    room.emit_sound("satellite_launch", [player.id])
 
 
 @command("set_controller")

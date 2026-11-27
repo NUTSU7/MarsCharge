@@ -6,6 +6,7 @@ import { globePoint, project, toVector } from "./picking";
 import { attachSelection } from "./selection";
 import { StormLayer } from "./storms";
 import { proceduralMars } from "./texture";
+import { SkyPlanets } from "./planets";
 
 export interface GlobeEvents {
   pickUnits(ids: string[]): void;
@@ -75,6 +76,7 @@ export class Globe {
   private sunGoal = new THREE.Vector3(1, 0, 0);
   private markers = new MarkerLayer();
   private storms = new StormLayer();
+  private skyPlanets = new SkyPlanets();
   private snapshot: Snapshot | null = null;
   private fog = new THREE.DataTexture(new Uint8Array(180 * 90), 180, 90, THREE.RedFormat);
   private fogCells = "";
@@ -101,7 +103,7 @@ export class Globe {
     this.scene.add(this.sunLight, new THREE.AmbientLight(0x8899bb, 0.35));
     this.sunHalo.scale.setScalar(2.5);
     this.scene.add(this.sunDisc, this.sunHalo);
-    this.scene.add(this.markers.group, this.storms.group, starField());
+    this.scene.add(this.markers.group, this.storms.group, this.skyPlanets.group, starField());
 
     this.camera.position.copy(toVector(15, -20, 3.2));
     this.controls = new OrbitControls(this.camera, canvas);
@@ -157,6 +159,8 @@ export class Globe {
     this.renderer.setAnimationLoop(null);
     this.cleanup.forEach((f) => f());
     this.controls.dispose();
+    this.markers.dispose();
+    this.skyPlanets.dispose();
     this.renderer.dispose();
     this.fog.dispose();
     this.renderer.domElement.remove();
@@ -181,7 +185,8 @@ export class Globe {
     // Rotate more slowly when zoomed in.
     this.controls.rotateSpeed = Math.min(1, (this.camera.position.length() - 1) * 0.5);
     this.controls.update();
-    this.markers.animate(time, blend);
+    this.markers.animate(time, blend, delta);
+    this.skyPlanets.animate(delta);
     this.storms.animate(time, this.sun);
     this.renderer.render(this.scene, this.camera);
   }

@@ -13,8 +13,8 @@ SUBSOLAR_LON_START = 0.0           # subsolar longitude at t = 0
 MARS_RADIUS_KM = 3389.5
 
 # --- Players ------------------------------------------------------------
-MAX_PLAYERS = 5
-PLAYER_COLORS = ["#4fc3f7", "#81c784", "#ffd54f", "#ba68c8", "#ff8a65"]
+MAX_PLAYERS = 4
+PLAYER_COLORS = ["#4fc3f7", "#81c784", "#ffd54f", "#ba68c8"]
 START_CREDITS = 500.0
 PLAYER_NAME_MAX_LENGTH = 24
 MIN_LANDING_SPACING_KM = 650.0

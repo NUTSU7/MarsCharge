@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Snapshot, UnitType } from "../types";
 import { toVector } from "./picking";
+import { ModelLibrary, type ModelInstance } from "./models";
 
 const UP = new THREE.Vector3(0, 1, 0);
 const ORBIT_RADIUS = 1.12;
@@ -12,8 +13,7 @@ const unitGeometry: Record<UnitType, THREE.BufferGeometry> = {
   pioneer: new THREE.ConeGeometry(0.008, 0.018, 10),
 };
 const baseGeometry = new THREE.CylinderGeometry(0.018, 0.022, 0.008, 6);
-const domeGeometry = new THREE.SphereGeometry(0.012, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2);
-const ringGeometry = new THREE.TorusGeometry(1, 0.1, 6, 32).rotateX(Math.PI / 2);
+const ringGeometry = new THREE.TorusGeometry(1, 0.025, 6, 48).rotateX(Math.PI / 2);
 const satelliteGeometry = new THREE.SphereGeometry(0.0045, 8, 6);
 const satelliteMaterial = new THREE.MeshBasicMaterial({ color: 0xe8f4ff });
 const selectionMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -46,6 +46,8 @@ interface Marker {
   root: THREE.Group;
   ring: THREE.Mesh;
   goal: THREE.Vector3;
+  model?: ModelInstance;
+  heading: number;
 }
 
 export class MarkerLayer {
@@ -56,6 +58,7 @@ export class MarkerLayer {
   private landings = new Map<string, Marker>();
   private satellites = new Map<string, { meshes: THREE.Mesh[]; axis: THREE.Vector3; anchor: THREE.Vector3 }>();
   private paths = new THREE.Group();
+  private models = new ModelLibrary();
 
   constructor() {
     this.group.add(this.paths);
@@ -66,20 +69,25 @@ export class MarkerLayer {
     this.sync(this.settlements, snap.settlements, 1.004, (s) => {
       const color = colors.get(s.owner) ?? "#ffffff";
       const body = new THREE.Group();
-      body.add(new THREE.Mesh(baseGeometry, bodyMaterial(color)));
-      body.add(new THREE.Mesh(domeGeometry, bodyMaterial("#dfe7ee")));
+      const model = this.models.create("base", color, new THREE.Mesh(baseGeometry, bodyMaterial(color)));
+      body.add(model.group, this.teamRing(color, 0.045));
       if (s.duel) {
         const tag = label(s.duel.toUpperCase());
-        tag.position.y = 0.045;
+        tag.position.y = 0.075;
         body.add(tag);
       }
-      return { body, ringSize: 0.034 };
+      return { body, model, ringSize: 0.052 };
     }, (id) => id === selectedSettlement);
 
-    this.sync(this.units, snap.units, 1.01, (u) => ({
-      body: new THREE.Mesh(unitGeometry[u.type], bodyMaterial(colors.get(u.owner) ?? "#ffffff")),
-      ringSize: 0.014,
-    }), (id) => selectedUnits.has(id));
+    this.sync(this.units, snap.units, 1.002, (u) => {
+      const color = colors.get(u.owner) ?? "#ffffff";
+      const model = this.models.create(u.type, color, new THREE.Mesh(unitGeometry[u.type], bodyMaterial(color)));
+      if (u.type === "drone") model.group.position.y = 0.015;
+      const body = new THREE.Group();
+      body.add(model.group, this.teamRing(color, 0.022));
+      return { body, model, ringSize: 0.028 };
+    }, (id) => selectedUnits.has(id));
+    for (const unit of snap.units) this.units.get(unit.id)?.model?.setMoving(unit.moving);
 
     this.sync(this.ghosts, snap.ghosts, 1.004, () => ({
       body: new THREE.Mesh(baseGeometry, new THREE.MeshBasicMaterial({ color: "#98a1b1", transparent: true, opacity: 0.35 })),
@@ -92,11 +100,18 @@ export class MarkerLayer {
     this.updatePaths(snap, selectedUnits);
   }
 
+  private teamRing(color: string, size: number) {
+    const ring = new THREE.Mesh(ringGeometry, new THREE.MeshBasicMaterial({ color }));
+    ring.scale.set(size, size * 0.3, size);
+    ring.position.y = 0.001;
+    return ring;
+  }
+
   private sync<T extends { id: string; lat: number; lon: number }>(
     markers: Map<string, Marker>,
     items: T[],
     height: number,
-    build: (item: T) => { body: THREE.Object3D; ringSize: number },
+    build: (item: T) => { body: THREE.Object3D; ringSize: number; model?: ModelInstance },
     isSelected: (id: string) => boolean,
   ) {
     const seen = new Set<string>();
@@ -105,15 +120,21 @@ export class MarkerLayer {
       const goal = toVector(item.lat, item.lon, height);
       let marker = markers.get(item.id);
       if (!marker) {
-        const { body, ringSize } = build(item);
+        const { body, ringSize, model } = build(item);
         const root = new THREE.Group();
         const ring = new THREE.Mesh(ringGeometry, selectionMaterial);
         ring.scale.setScalar(ringSize);
         root.add(body, ring);
         root.position.copy(goal);
-        marker = { root, ring, goal };
+        marker = { root, ring, goal, model, heading: 0 };
         markers.set(item.id, marker);
         this.group.add(root);
+      }
+      const movement = goal.clone().sub(marker.goal);
+      if (marker.model && movement.lengthSq() > 1e-14) {
+        const tangent = movement.applyQuaternion(new THREE.Quaternion()
+          .setFromUnitVectors(UP, goal.clone().normalize()).invert());
+        marker.heading = Math.atan2(tangent.x, tangent.z);
       }
       marker.goal = goal;
       marker.ring.visible = isSelected(item.id);
@@ -121,6 +142,7 @@ export class MarkerLayer {
     for (const [id, marker] of markers) {
       if (seen.has(id)) continue;
       this.group.remove(marker.root);
+      this.disposeMarker(marker);
       markers.delete(id);
     }
   }
@@ -176,15 +198,43 @@ export class MarkerLayer {
     }
   }
 
-  animate(time: number, blend: number) {
+  animate(time: number, blend: number, dt: number) {
     for (const marker of [...this.settlements.values(), ...this.units.values(), ...this.ghosts.values(), ...this.landings.values()]) {
       marker.root.position.lerp(marker.goal, blend).setLength(marker.goal.length());
       marker.root.quaternion.setFromUnitVectors(UP, marker.root.position.clone().normalize());
+      if (marker.model) {
+        const rotation = marker.model.group.rotation;
+        rotation.y += Math.atan2(Math.sin(marker.heading - rotation.y), Math.cos(marker.heading - rotation.y)) * blend;
+        marker.model.update(dt);
+      }
     }
     for (const { meshes, axis, anchor } of this.satellites.values()) {
       meshes.forEach((mesh, i) => {
         mesh.position.copy(anchor).applyAxisAngle(axis, time * 0.35 + (i / meshes.length) * Math.PI * 2);
       });
     }
+  }
+
+  private disposeMarker(marker: Marker) {
+    marker.model?.dispose();
+    marker.root.traverse((node) => {
+      if (!(node instanceof THREE.Mesh) || node === marker.ring) return;
+      // Imported models use shared cached resources, released by ModelLibrary.
+      if (marker.model && marker.model.group.getObjectById(node.id)) return;
+      for (const material of Array.isArray(node.material) ? node.material : [node.material]) material.dispose();
+    });
+  }
+
+  dispose() {
+    for (const markers of [this.settlements, this.units, this.ghosts, this.landings]) {
+      for (const marker of markers.values()) this.disposeMarker(marker);
+      markers.clear();
+    }
+    for (const line of this.paths.children as THREE.Line[]) {
+      line.geometry.dispose();
+      (line.material as THREE.Material).dispose();
+    }
+    this.models.dispose();
+    this.group.clear();
   }
 }

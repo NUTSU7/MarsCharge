@@ -1,5 +1,46 @@
 # Handoff: Part 1 → Part 2
 
+## Sound effects and base-card update (2026-11-27)
+
+All 16 audio files supplied in the user's sounds folder are copied into `frontend/public/sounds/`
+(4,600,401 bytes, no Downloads dependency). Web Audio preloads/decodes after user interaction,
+with separate effects/music gain buses and persisted 0–100% sliders under Sound settings.
+Music itself is intentionally not included. Satellite launch has a 1/3 per-clip gain multiplier;
+win_game starts at offset 3 seconds and plays the remainder without modifying the source file.
+The base cards now show satellite and solar-panel counts instead of shared credits.
+
+The server emits sequenced owner/vision-filtered audio events for successful actions, weapon and
+turret fire, hits, destruction, victory and defeat. Enemy disappearance under fog is not treated as
+death. Per-viewer counters prevent hidden event-count leaks. Clients deduplicate snapshots,
+discard reconnect/round baselines, throttle repeated effects, limit simultaneous voices, and stop
+playback on hidden tabs/restart/unmount. Defeat is announced once, including early elimination.
+
+Validation: 48 backend tests pass; 3 frontend audio tests pass (gain/offset, dedup/reconnect/rounds,
+mute/background/cooldown and persisted settings). Production TypeScript/Vite and Docker builds
+pass. Browser checks confirm independent slider values survive reload, launch/build/purchase
+actions update the base card to 2 satellites / 5 panels, and no console errors/warnings appear.
+
+## GLTF models and distant planets (2026-11-27)
+
+Room capacity is now four players with four stable colour assignments. Original self-contained
+GLTF assets copied from the user's `thingies` folder live in `frontend/public/models/` (21 files,
+12,791,514 bytes including embedded textures/buffers). No external resource URIs were found.
+Pioneer uses Rover_1; bases use Base_Large; infantry, tank and drone use Astronaut, Mech and
+Spaceship variants. Blue/green/yellow/purple map to Finn/Barbara/Fernando/Rae respectively.
+Models are normalized onto the spherical surface, retain their materials, and have permanent
+team rings plus white selection rings. SkeletonUtils clones keep rigs independent; idle/run
+animations switch with movement. Templates are cached; instance mixers and shared model GPU
+resources are released at the appropriate lifecycle boundaries.
+
+All seven supplied Planet variants are decorative distant worlds, with slow rotation, separate
+from Mars, fog, combat and picking. They are easiest to see when orbiting or zooming out.
+
+Validation: 45 pytest cases pass, including the revised four-player capacity and idle-slot tests;
+production TypeScript/Vite and Docker builds pass. Browser checks cover Base_Large, Rover,
+astronaut, mech, spaceship, movement, background planets, reconnect and host restart cleanup.
+No browser errors or warnings occurred during those checks. README documents asset provenance
+and mappings; no original licence file was present in the supplied folder.
+
 ## Host restart (2026-11-27)
 
 The host can restart during play from the top bar or after victory from the results overlay.

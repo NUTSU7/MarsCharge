@@ -278,6 +278,49 @@ def test_restart_permission_transfers_when_host_disconnects(match):
         issue(match, "b", "restart_match")
 
 
+def test_sounds_follow_successful_actions_and_rejects_stay_silent(match):
+    site = next(s for s in match.settlements.values() if s.owner == "a")
+    before = match.player_sound_cursors["a"]
+    issue(match, "a", "spawn_unit", settlement_id=site.id, unit_type="infantry")
+    issue(match, "a", "build_panel", settlement_id=site.id)
+    site.energy.soc_kwh = site.energy.capacity_kwh
+    issue(match, "a", "launch_satellite", settlement_id=site.id)
+    sounds = build_view(match, "a")["sound_events"]
+    assert [e["sound"] for e in sounds if e["id"] > before] == [
+        "unit_purchase", "upgrade_base", "satellite_launch"]
+    cursor = match.player_sound_cursors["a"]
+    match.players["a"].credits = 0
+    with pytest.raises(commands.CommandError):
+        issue(match, "a", "build_panel", settlement_id=site.id)
+    assert match.player_sound_cursors["a"] == cursor
+
+
+def test_hidden_combat_sounds_and_counts_do_not_leak(match):
+    # A third commander has no vision at the battle between a and b.
+    match.players["c"] = type(match.players["a"])("c", "Hidden observer", "#ffd54f")
+    a = add_unit(match, "a", "tank", 20)
+    victim = add_unit(match, "b", "infantry", 20.1)
+    victim.hp = 1
+    combat.resolve(match)
+    attacker_sounds = [e["sound"] for e in build_view(match, "a")["sound_events"]]
+    assert "laser_tank" in attacker_sounds and "enemy_troop_destroyed" in attacker_sounds
+    assert "tank_drone_destroyed" in [e["sound"] for e in build_view(match, "b")["sound_events"]]
+    hidden = build_view(match, "c")
+    assert hidden["sound_events"] == [] and hidden["sound_cursor"] == 0
+    assert a.id not in json.dumps(hidden)
+
+
+def test_result_sounds_are_once_per_player_and_restart_clears_history(match):
+    match._finish("a", "economic")
+    match._finish("a", "economic")
+    assert sum(e["sound"] == "win_game" for e in match.sound_events) == 1
+    assert sum(e["sound"] == "lose_game" for e in match.sound_events) == 1
+    assert "win_game" not in [e["sound"] for e in build_view(match, "b")["sound_events"]]
+    issue(match, "a", "restart_match")
+    assert not match.sound_events
+    assert build_view(match, "a")["sound_cursor"] == 0
+
+
 def test_two_websockets_get_different_fog_and_reconnect_preserves_player():
     with TestClient(app) as client:
         with client.websocket_connect("/ws/a") as a, client.websocket_connect("/ws/b") as b:

@@ -145,6 +145,8 @@ export interface Snapshot {
   units: Unit[];
   storms: Storm[];
   duel: Duel | null;
+  sound_cursor: number;
+  sound_events: { id: number; sound: string; t: number }[];
   lobby: { host_id: string | null; started: boolean; round_id: number };
   fog: { width: number; height: number; cells: string };
   ghosts: { id: string; owner: string; lat: number; lon: number; last_seen_t: number }[];

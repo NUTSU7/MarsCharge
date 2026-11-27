@@ -11,7 +11,7 @@
 | `WS /ws/{player_id}` | One socket per player. `player_id` matches `[A-Za-z0-9_-]{1,40}`. Reconnecting with the same id resumes that player. |
 
 When the room is full, a new id takes the slot of a disconnected player who owns no settlement
-and no units (their duel is removed). Close codes: `4000` invalid id, `4001` room full (5 players), `4002` replaced by a newer
+and no units (their duel is removed). Close codes: `4000` invalid id, `4001` room full (4 players), `4002` replaced by a newer
 connection of the same player, `4003` match started (new IDs cannot join after Start).
 The client does not retry after these. Existing player IDs always reconnect, even after elimination.
 
@@ -96,6 +96,9 @@ orbits[]                {owner, duel: null|"naive"|"optimized", satellites: coun
                         global satellite totals; no hidden settlement IDs or coordinates
 result                  null | {winner_id: id|null, reason: "conquest"|"economic"|"draw",
                                 players: [{id, name, color, lifetime_credits, metrics}]}
+sound_cursor            monotonically increasing per-viewer event sequence, reset on match restart
+sound_events[]          {id, sound, t}; recent audible events, retained for up to 2 real seconds
+                        id is per-viewer; clients ignore ids <= their last cursor
 storms[]                {id, lat, lon, radius_km, bearing, speed_kmh, intensity, duel}
                         duel=true: a scripted duel storm, positioned on the duel's clock; it
                         affects only the duel settlements (the client tints it)
@@ -105,6 +108,13 @@ duel                    null | {owner, seed, sols, speed, elapsed_h, finished,
 
 Angles are degrees (longitude -180..180, east positive), distances km, energy kWh, power kW.
 One game-hour is 10 s and one sol is 24 game-hours.
+
+Sound events are generated only after successful actions or actual combat. Economy sounds go
+only to the owner; combat sounds go to owners, current observers and eliminated spectators, using
+vision at the event time. Events do not expose entity IDs, coordinates or hidden combat counts.
+Own/enemy destruction clips differ. Victory and defeat sounds are emitted once; elimination
+does not produce a second defeat clip when another player later wins. Initial/reconnect snapshots
+establish the audio cursor without replaying history. Restart clears the event queue and cursors.
 
 An eliminated participant (no non-duel settlements left) receives all remaining settlements and
 units, no ghosts, and a fog grid entirely filled with '2'. Active players and lobby players retain

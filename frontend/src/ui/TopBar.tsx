@@ -1,15 +1,19 @@
 import { useState } from "react";
 import type { GameConfig, Snapshot } from "../types";
+import AudioSettings from "./AudioSettings";
+import type { AudioSettings as AudioPreferences } from "../audio/audio";
 
 interface Props {
   snap: Snapshot;
   config: GameConfig;
+  audioSettings: AudioPreferences;
+  onAudioChange(settings: AudioPreferences): void;
   onStartDuel(seed: number): void;
   onShowSun(): void;
   onRestart(): void;
 }
 
-export default function TopBar({ snap, config, onStartDuel, onShowSun, onRestart }: Props) {
+export default function TopBar({ snap, config, audioSettings, onAudioChange, onStartDuel, onShowSun, onRestart }: Props) {
   const [seed, setSeed] = useState(42);
   const own = snap.settlements.filter((s) => s.owner === snap.you.id && !s.duel);
   const sum = (f: (s: (typeof own)[number]) => number) => own.reduce((total, s) => total + f(s), 0);
@@ -34,6 +38,7 @@ export default function TopBar({ snap, config, onStartDuel, onShowSun, onRestart
       {stat("Demand", `${sum((s) => s.flows.load_kw).toFixed(1)} kW`)}
       {stat("Fuel / h", sum((s) => s.flows.fuel_per_h).toFixed(1))}
       <div className="duel-start">
+        <AudioSettings settings={audioSettings} onChange={onAudioChange} />
         {snap.lobby.started && !snap.result && snap.lobby.host_id === snap.you.id &&
           <button onClick={onRestart} title="Reset the match and return everyone to the lobby">Restart match</button>}
         <button onClick={onShowSun} title="Show Mars and the Sun">☀ Sun</button>

@@ -36,26 +36,26 @@ def only_settlement(room):
     return next(iter(room.settlements.values()))
 
 
-def test_five_players_with_distinct_colours():
+def test_four_players_with_distinct_colours():
     r = GameRoom()
-    players = [r.join(str(i)) for i in range(5)]
-    assert len({p.color for p in players}) == 5
+    players = [r.join(str(i)) for i in range(4)]
+    assert len({p.color for p in players}) == 4
     for p in players:
         p.connected = True
-    assert r.join("six") is None and r.join("0")
+    assert r.join("fifth") is None and r.join("0")
 
 
 def test_full_room_frees_the_slot_of_an_idle_disconnected_player(room):
     # Slot eviction is a lobby operation; started matches admit reconnects only.
     room.participants = ()
-    for i in range(4):
+    for i in range(config.MAX_PLAYERS - 1):
         r = room.join(str(i))
         r.connected = True
     room.players["p"].connected = False      # has a settlement: keeps the slot
     assert room.join("late") is None
-    room.players["3"].connected = False      # owns nothing: gives it up
+    room.players["2"].connected = False      # owns nothing: gives it up
     late = room.join("late")
-    assert late and "3" not in room.players and late.color not in {
+    assert late and "2" not in room.players and late.color not in {
         p.color for p in room.players.values() if p is not late}
 
 

@@ -58,6 +58,27 @@ class GameRoom:
         self.queue: deque[tuple[str, dict]] = deque()
         self.errors: deque[tuple[str, str]] = deque(maxlen=200)
         self._ids = count(1)
+        self.sound_events: deque[dict] = deque(maxlen=256)
+        self.sound_cursor = 0
+        self.player_sound_cursors: dict[str, int] = {}
+        self._defeated: set[str] = set()
+
+    def emit_sound(self, sound: str, audience) -> None:
+        audience = frozenset(audience)
+        if not audience:
+            return
+        self.sound_cursor += 1
+        cursors = {}
+        for pid in audience:
+            self.player_sound_cursors[pid] = self.player_sound_cursors.get(pid, 0) + 1
+            cursors[pid] = self.player_sound_cursors[pid]
+        self.sound_events.append({"id": self.sound_cursor, "t": self.t,
+                                  "sound": sound, "audience": audience, "cursors": cursors})
+
+    def _notify_loss(self, player_id: str) -> None:
+        if player_id not in self._defeated:
+            self._defeated.add(player_id)
+            self.emit_sound("lose_game", [player_id])
 
     @property
     def t(self) -> float:
@@ -142,6 +163,9 @@ class GameRoom:
         self.duel = None
         self.participants = ()
         self.result = None
+        self.sound_events.clear()
+        self.player_sound_cursors.clear()
+        self._defeated.clear()
         self.queue.clear()
         self.errors.clear()
         self.ticks = 0
@@ -179,6 +203,7 @@ class GameRoom:
         settlement = Settlement.found(sid, player.id, lat, lon, self.t_h, self.storms,
                                       seed=len(self.settlements), colony=colony)
         self.settlements[sid] = settlement
+        self.emit_sound("settling_base", [player.id])
         return settlement
 
     def spawn_unit(self, settlement: Settlement, unit_type: str) -> Unit:
@@ -188,6 +213,7 @@ class GameRoom:
                                    config.UNIT_SPAWN_OFFSET_KM)
         unit = Unit.create(uid, settlement.owner, unit_type, lat, lon)
         self.units[uid] = unit
+        self.emit_sound("unit_purchase", [settlement.owner])
         return unit
 
     def release_unit(self, unit: Unit) -> None:
@@ -219,6 +245,8 @@ class GameRoom:
             setattr(total, name, max(old, new) if name == "peak_gen_kw" else old + new)
 
     def _finish(self, winner_id: str | None, reason: str) -> None:
+        if self.result is not None:
+            return
         summary = []
         for pid in self.participants:
             p = self.players[pid]
@@ -230,11 +258,19 @@ class GameRoom:
                             "lifetime_credits": round(p.lifetime_credits, 2),
                             "metrics": metrics.as_dict()})
         self.result = {"winner_id": winner_id, "reason": reason, "players": summary}
+        for pid in self.participants:
+            if pid == winner_id:
+                self.emit_sound("win_game", [pid])
+            else:
+                self._notify_loss(pid)
 
     def _check_conquest(self) -> None:
         if len(self.participants) < config.CONQUEST_MIN_PLAYERS:
             return
         alive = {s.owner for s in self.settlements.values() if not s.duel}
+        for pid in self.participants:
+            if pid not in alive:
+                self._notify_loss(pid)
         for unit in list(self.units.values()):
             if unit.owner not in alive:
                 self.remove_unit(unit.id)
